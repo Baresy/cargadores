@@ -11,8 +11,9 @@ android {
         minSdk 26
         targetSdk 34
         // El número de versión lo pone GitHub en cada compilación
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
-        versionName "1.0." + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+        def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
+        versionCode run
+        versionName "1.0.${run}"
     }
 
     // Firma fija: así cada APK nueva se instala encima de la anterior
