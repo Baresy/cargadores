@@ -57,7 +57,8 @@
   label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}
   input,select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:15px}
   .app-item,.op-item{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--bg)}
-  .op-item{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center}
+  .op-item{display:grid;grid-template-columns:34px 1fr 140px;gap:8px;align-items:center}
+  .star{background:none;border:0;font-size:22px;cursor:pointer;padding:0;line-height:1}
   .op-item span{font-size:14px;overflow:hidden;text-overflow:ellipsis}
   h3{margin:18px 0 6px;font-size:15px}
   .small-btn{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:5px 9px;cursor:pointer;margin-top:6px}
@@ -108,7 +109,7 @@
   <select id="defApp"></select>
 
   <h3>Operadores</h3>
-  <div class="muted">Ordenados por número de cargadores. Si no eliges, se usa la app por defecto (o la que coincida por nombre).</div>
+  <div class="muted">Ordenados por número de cargadores. Si no eliges, se usa la app por defecto (o la que coincida por nombre). Marca con ⭐ tus favoritos: en las rutas, si hay paradas parecidas, se eligen esos.</div>
   <input id="opFilter" placeholder="Buscar operador…" style="margin-top:8px">
   <div id="opsList"></div>
 
@@ -135,6 +136,13 @@ const store = {
 };
 let apps   = store.get('apps', DEFAULT_APPS);
 let opMap  = store.get('opMap', {});           // operador -> id de app
+let favs   = store.get('favs', null);           // operadores favoritos (null = aún sin configurar)
+const esFav = op => !!(favs && favs.includes(op));
+function toggleFav(op){
+  favs = favs || [];
+  favs = esFav(op) ? favs.filter(x => x !== op) : favs.concat(op);
+  store.set('favs', favs);
+}
 let defApp = store.get('defApp', 'electroverse');
 let minKw  = store.get('minKw', 50);
 const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -230,7 +238,7 @@ function openCharger(c){
   // Estado: el JSON aún no trae disponibilidad; preparado para cuando la tenga (c.st)
   const st = {available:['#22c55e','Libre'], occupied:['#f59e0b','Ocupado'], outoforder:['#ef4444','Fuera de servicio']}[c.st] || ['#64748b','Disponibilidad: sin datos'];
   document.getElementById('sheetBody').innerHTML = `
-    <h2>${esc(c.n || c.o)}</h2>
+    <h2>${esFav(c.o) ? '⭐ ' : ''}${esc(c.n || c.o)}</h2>
     <div class="muted">${esc(c.o)}${dist}</div>
     <div class="row" style="align-items:center">
       <span class="kw" style="color:${colorKw(c.kw)}">${c.kw} kW</span>
@@ -245,9 +253,13 @@ function openCharger(c){
         <a class="act sec" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}">🧭 Cómo llegar</a>
         <a class="act sec" target="_blank" rel="noopener" href="https://www.mapareve.es/mapa-puntos-recarga">Ver en REVE</a>
       </div>
-      <button class="act sec" id="chgApp">Cambiar app para ${esc(c.o)}</button>
+      <div class="two">
+        <button class="act sec" id="favBtn">${esFav(c.o) ? '⭐ Quitar de favoritos' : '☆ Operador favorito'}</button>
+        <button class="act sec" id="chgApp">Cambiar app</button>
+      </div>
     </div>`;
   document.getElementById('chgApp').onclick = () => { openCfg(c.o); };
+  document.getElementById('favBtn').onclick = () => { toggleFav(c.o); openCharger(c); };
   if (NATIVE && a && a.pkg){
     document.getElementById('openApp').onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
   }
@@ -331,12 +343,13 @@ function renderOps(focus){
   let ops = Object.entries(counts).sort((a,b) => b[1]-a[1]);
   if (q) ops = ops.filter(([o]) => norm(o).includes(q));
   box.innerHTML = ops.slice(0, 80).map(([o,n]) => `
-    <div class="op-item"><span title="${esc(o)}">${esc(o)} <span class="muted">(${n})</span></span>
+    <div class="op-item"><button class="star" data-fav="${esc(o)}" title="Favorito">${esFav(o) ? '⭐' : '☆'}</button><span title="${esc(o)}">${esc(o)} <span class="muted">(${n})</span></span>
     <select data-op="${esc(o)}">${appOptions(opMap[o]||'', true)}</select></div>`).join('');
   box.querySelectorAll('select').forEach(s => s.onchange = () => {
     if (s.value) opMap[s.dataset.op] = s.value; else delete opMap[s.dataset.op];
     save();
   });
+  box.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => { toggleFav(b.dataset.fav); renderOps(); });
 }
 document.getElementById('opFilter').oninput = () => renderOps();
 function openCfg(op){
@@ -360,6 +373,10 @@ fetch('chargers.json', {cache:'no-cache'})
   .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
   .then(d => {
     DATA = d; render();
+    if (favs === null){
+      favs = [...new Set(d.cargadores.map(c => c.o).filter(o => /zunder|eranovum/i.test(o)))];
+      store.set('favs', favs);
+    }
     const f = new Date(d.generado);
     document.getElementById('dataInfo').textContent =
       `${d.cargadores.length} cargadores de ${d.min_kw} kW o más (de ${d.total_emplazamientos} emplazamientos). ` +
