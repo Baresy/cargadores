@@ -1,0 +1,377 @@
+'use strict';
+// =====================================================================
+//  Planificador de rutas: calcula dónde parar a cargar según el coche,
+//  la batería y los cargadores rápidos que hay cerca del trayecto.
+//  Usa: OSRM (ruta) y Nominatim (buscar direcciones), ambos de OpenStreetMap.
+// =====================================================================
+
+// ---------- Coches (editables en la pantalla de ruta) ----------
+// kwh: batería útil · consumo: kWh/100 km en uso real (no WLTP)
+// dcMax: potencia máxima de carga rápida · dcMedia: media real de 10 a 80 %
+const COCHES_BASE = [
+  {id:'bz4x',   nombre:'Toyota bZ4X (2026)', kwh:71, consumo:17.5, dcMax:150, dcMedia:80},
+  {id:'deepal', nombre:'Deepal S05',         kwh:67, consumo:18,   dcMax:200, dcMedia:105},
+];
+let coches   = store.get('coches', COCHES_BASE);
+let rutaCfg  = store.get('rutaCfg', {coche:'bz4x', bateria:80, llegada:15, reservaParada:10, cargarHasta:80, minKw:100, pasillo:3});
+const guardaRuta = () => { store.set('coches', coches); store.set('rutaCfg', rutaCfg); };
+const cocheActual = () => coches.find(c => c.id === rutaCfg.coche) || coches[0];
+
+// ---------- Interfaz ----------
+const rutaHTML = `
+<div class="sheet" id="ruta">
+  <button class="close" data-close2="ruta">✕</button>
+  <div class="grab"></div>
+  <h2>🧭 Planificar ruta</h2>
+
+  <label>Origen</label>
+  <div class="geo">
+    <input id="rOrigen" placeholder="Mi ubicación" autocomplete="off">
+    <div class="sug" id="sOrigen"></div>
+  </div>
+  <label>Destino</label>
+  <div class="geo">
+    <input id="rDestino" placeholder="Ciudad, dirección o lugar…" autocomplete="off">
+    <div class="sug" id="sDestino"></div>
+  </div>
+
+  <label>Coche</label>
+  <select id="rCoche"></select>
+
+  <label>Batería ahora: <b id="rBatTxt"></b></label>
+  <div class="bat">
+    <input type="range" id="rBat" min="1" max="100" step="1">
+    <button class="small-btn" id="rObd" title="Leer del coche">🔌 OBD</button>
+  </div>
+
+  <div class="two" style="margin-top:6px">
+    <div><label>Llegar con mínimo</label><select id="rLlegada"></select></div>
+    <div><label>Cargar hasta</label><select id="rHasta"></select></div>
+  </div>
+  <div class="two">
+    <div><label>Cargadores de</label><select id="rMinKw">
+      <option value="50">50 kW o más</option><option value="100">100 kW o más</option><option value="150">150 kW o más</option></select></div>
+    <div><label>Desvío máximo</label><select id="rPasillo">
+      <option value="1">1 km</option><option value="3">3 km</option><option value="5">5 km</option><option value="10">10 km</option></select></div>
+  </div>
+
+  <details style="margin-top:10px"><summary class="muted">Datos del coche</summary>
+    <div class="two">
+      <div><label>Batería útil (kWh)</label><input id="cKwh" type="number" step="0.1"></div>
+      <div><label>Consumo real (kWh/100 km)</label><input id="cCons" type="number" step="0.1"></div>
+      <div><label>Carga rápida máx. (kW)</label><input id="cDcMax" type="number"></div>
+      <div><label>Media real 10–80 % (kW)</label><input id="cDcMed" type="number"></div>
+    </div>
+    <div class="muted" style="margin-top:6px">En invierno o por autovía a 120 el consumo sube: si ves que llegas con menos batería de la calculada, súbelo.</div>
+    <button class="small-btn" id="cReset">Valores de fábrica</button>
+  </details>
+
+  <button class="act main" id="rCalcular" style="margin-top:14px">Calcular ruta</button>
+  <div id="rResultado"></div>
+</div>`;
+document.body.insertAdjacentHTML('beforeend', rutaHTML);
+document.head.insertAdjacentHTML('beforeend', `<style>
+  .geo{position:relative}
+  .sug{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;display:none;max-height:220px;overflow:auto}
+  .sug div{padding:9px 10px;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
+  .sug div:last-child{border-bottom:0}
+  .bat{display:flex;gap:8px;align-items:center}
+  .bat input[type=range]{flex:1;padding:0}
+  .stop{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--bg)}
+  .stop .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#052e16;font-weight:800;margin-right:6px}
+  .resumen{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+  .resumen div{background:var(--card);border-radius:10px;padding:8px;text-align:center}
+  .resumen b{display:block;font-size:17px}
+  .pinStop{width:26px;height:26px;border-radius:50%;background:var(--acc);border:3px solid #fff;color:#052e16;font-weight:800;display:grid;place-items:center;box-shadow:0 0 0 1px #0007}
+  .aviso{background:#78350f;color:#fde68a;border-radius:10px;padding:10px;margin-top:10px;font-size:14px}
+  details summary{cursor:pointer}
+</style>`);
+// Botón 🧭 en la barra
+const btnRuta = document.createElement('button');
+btnRuta.className = 'btn-ic'; btnRuta.id = 'btnRuta'; btnRuta.title = 'Planificar ruta'; btnRuta.textContent = '🧭';
+document.getElementById('btnLoc').before(btnRuta);
+document.querySelector('[data-close2="ruta"]').onclick = hide;
+
+const $ = id => document.getElementById(id);
+function pintaForm(){
+  $('rCoche').innerHTML = coches.map(c => `<option value="${esc(c.id)}"${c.id===rutaCfg.coche?' selected':''}>${esc(c.nombre)}</option>`).join('');
+  const pct = (sel, vals, v) => { $(sel).innerHTML = vals.map(x => `<option value="${x}"${x===v?' selected':''}>${x} %</option>`).join(''); };
+  pct('rLlegada', [5,10,15,20,25,30], rutaCfg.llegada);
+  pct('rHasta', [60,70,80,90,100], rutaCfg.cargarHasta);
+  $('rMinKw').value = String(rutaCfg.minKw);
+  $('rPasillo').value = String(rutaCfg.pasillo);
+  $('rBat').value = rutaCfg.bateria; $('rBatTxt').textContent = rutaCfg.bateria + ' %';
+  const c = cocheActual();
+  $('cKwh').value = c.kwh; $('cCons').value = c.consumo; $('cDcMax').value = c.dcMax; $('cDcMed').value = c.dcMedia;
+}
+$('rBat').oninput = () => { rutaCfg.bateria = +$('rBat').value; $('rBatTxt').textContent = rutaCfg.bateria + ' %'; guardaRuta(); };
+$('rCoche').onchange = () => { rutaCfg.coche = $('rCoche').value; guardaRuta(); pintaForm(); };
+[['rLlegada','llegada'],['rHasta','cargarHasta'],['rMinKw','minKw'],['rPasillo','pasillo']].forEach(([id,k]) =>
+  $(id).onchange = () => { rutaCfg[k] = +$(id).value; guardaRuta(); });
+[['cKwh','kwh'],['cCons','consumo'],['cDcMax','dcMax'],['cDcMed','dcMedia']].forEach(([id,k]) =>
+  $(id).onchange = () => { const v = parseFloat($(id).value); if (v > 0){ cocheActual()[k] = v; guardaRuta(); } });
+$('cReset').onclick = () => {
+  const base = COCHES_BASE.find(c => c.id === rutaCfg.coche);
+  if (base){ Object.assign(cocheActual(), base); guardaRuta(); pintaForm(); }
+};
+// OBD: preparado para cuando la app Android sepa leer la batería
+$('rObd').onclick = () => {
+  if (window.Android && window.Android.bateriaObd){
+    try {
+      const v = Math.round(+window.Android.bateriaObd());
+      if (v > 0 && v <= 100){ rutaCfg.bateria = v; guardaRuta(); pintaForm(); return; }
+    } catch(e){}
+    alert('No se pudo leer la batería del OBD.');
+  } else {
+    alert('La lectura por OBD llegará en una próxima versión de la app. De momento, mete el % a mano.');
+  }
+};
+btnRuta.onclick = () => { pintaForm(); show('ruta'); };
+
+// ---------- Buscador de direcciones (Nominatim) ----------
+const lugares = {origen:null, destino:null};
+function buscador(inputId, sugId, clave){
+  const inp = $(inputId), box = $(sugId);
+  let t = null;
+  inp.oninput = () => {
+    lugares[clave] = null;
+    clearTimeout(t);
+    const q = inp.value.trim();
+    if (q.length < 3){ box.style.display = 'none'; return; }
+    t = setTimeout(async () => {
+      try {
+        const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=es,pt,fr,ad&accept-language=es&q=' + encodeURIComponent(q);
+        const res = await fetch(url).then(r => r.json());
+        box.innerHTML = res.map((r,i) => `<div data-i="${i}">${esc(r.display_name)}</div>`).join('') || '<div class="muted">Sin resultados</div>';
+        box.style.display = 'block';
+        box.querySelectorAll('[data-i]').forEach(d => d.onclick = () => {
+          const r = res[+d.dataset.i];
+          lugares[clave] = {lat:+r.lat, lon:+r.lon, nombre:r.display_name.split(',').slice(0,2).join(',')};
+          inp.value = lugares[clave].nombre; box.style.display = 'none';
+        });
+      } catch(e){ box.style.display = 'none'; }
+    }, 450);
+  };
+  inp.onblur = () => setTimeout(() => box.style.display = 'none', 250);
+}
+buscador('rOrigen', 'sOrigen', 'origen');
+buscador('rDestino', 'sDestino', 'destino');
+
+function miUbicacion(){
+  return new Promise((ok, ko) => {
+    if (myPos) return ok({lat:myPos[0], lon:myPos[1], nombre:'Mi ubicación'});
+    if (!navigator.geolocation) return ko(new Error('Sin GPS'));
+    navigator.geolocation.getCurrentPosition(p => {
+      myPos = [p.coords.latitude, p.coords.longitude];
+      ok({lat:myPos[0], lon:myPos[1], nombre:'Mi ubicación'});
+    }, () => ko(new Error('No se pudo obtener tu ubicación')), {enableHighAccuracy:true, timeout:10000});
+  });
+}
+
+// ---------- Cálculo ----------
+// Proyecta los cargadores sobre la ruta: km del trayecto en el que quedan y distancia a la carretera
+function cargadoresEnRuta(coords, cumKm, minKw, pasilloKm){
+  let minLa=90, maxLa=-90, minLo=180, maxLo=-180;
+  coords.forEach(([lo,la]) => { if(la<minLa)minLa=la; if(la>maxLa)maxLa=la; if(lo<minLo)minLo=lo; if(lo>maxLo)maxLo=lo; });
+  const m = pasilloKm / 90;
+  const cand = DATA.cargadores.filter(c => c.kw >= minKw && c.lat > minLa-m && c.lat < maxLa+m && c.lon > minLo-m*1.4 && c.lon < maxLo+m*1.4);
+  // Puntos de la ruta cada ~500 m para ir rápido
+  const muestras = [];
+  let ultimo = -1;
+  for (let i = 0; i < coords.length; i++){
+    if (cumKm[i] - ultimo >= 0.5 || i === coords.length-1){ muestras.push(i); ultimo = cumKm[i]; }
+  }
+  const out = [];
+  for (const c of cand){
+    let best = 1e9, bi = 0;
+    for (const i of muestras){
+      const d = km([c.lat, c.lon], [coords[i][1], coords[i][0]]);
+      if (d < best){ best = d; bi = i; }
+    }
+    if (best <= pasilloKm) out.push({c, kmRuta: cumKm[bi], desvio: best});
+  }
+  // Varios cargadores en el mismo sitio: se queda el más potente
+  out.sort((a,b) => a.kmRuta - b.kmRuta);
+  return out;
+}
+
+function planificar(totalKm, enRuta, coche, cfg){
+  // Busca la combinación de paradas con menos tiempo total (cargas + desvíos + parar).
+  // En cada parada se carga lo justo para llegar a la siguiente (o al destino) con margen.
+  const k = coche.consumo / coche.kwh;          // % de batería por km
+  const MARGEN = 3;                              // % extra de seguridad en cada tramo
+  const reserva = cfg.reservaParada;
+  const potencia = (e, socSalida) => Math.min(e.c.kw * 0.85, coche.dcMedia) * (socSalida > 80 ? 0.7 : 1);
+  const llegoDirecto = cfg.bateria - totalKm * k;
+  if (llegoDirecto >= cfg.llegada) return {ok:true, paradas:[], llegada: llegoDirecto};
+
+  const n = enRuta.length;
+  const best = new Array(n).fill(null);         // mejor forma de llegar a cada cargador
+  // Desde el origen
+  for (let j = 0; j < n; j++){
+    const e = enRuta[j];
+    const soc = cfg.bateria - (e.kmRuta + e.desvio) * k;
+    if (soc >= reserva) best[j] = {coste: 0, socLlegada: soc, prev: -1};
+  }
+  const tramo = (i, j) => enRuta[j].kmRuta - enRuta[i].kmRuta + enRuta[i].desvio + enRuta[j].desvio;
+  const costeParada = (e, socLlegada, socSalida) => {
+    const kwh = Math.max(0, socSalida - socLlegada) / 100 * coche.kwh;
+    return kwh / potencia(e, socSalida) * 60 + 6 + e.desvio * 2 / 50 * 60; // carga + 6 min de parar + desvío
+  };
+  for (let i = 0; i < n; i++){
+    if (!best[i]) continue;
+    for (let j = i + 1; j < n; j++){
+      const d = tramo(i, j);
+      if (d < 15) continue;
+      const salida = Math.max(best[i].socLlegada, reserva + MARGEN + d * k);
+      if (salida > cfg.cargarHasta) break;      // ya no llega: los siguientes están más lejos
+      const coste = best[i].coste + costeParada(enRuta[i], best[i].socLlegada, salida);
+      const socJ = salida - d * k;
+      if (!best[j] || coste < best[j].coste - 0.01) best[j] = {coste, socLlegada: socJ, prev: i, salida};
+    }
+  }
+  // Último tramo hasta el destino
+  let fin = null;
+  for (let i = 0; i < n; i++){
+    if (!best[i]) continue;
+    const e = enRuta[i];
+    const d = totalKm - e.kmRuta + e.desvio;
+    const salida = Math.max(best[i].socLlegada, cfg.llegada + MARGEN + d * k);
+    if (salida > cfg.cargarHasta) continue;
+    const coste = best[i].coste + costeParada(e, best[i].socLlegada, salida);
+    if (!fin || coste < fin.coste) fin = {coste, i, salida, llegada: salida - d * k};
+  }
+  if (!fin){
+    // No hay forma: informar hasta dónde se llega
+    let lejos = 0; best.forEach((b, i) => { if (b) lejos = Math.max(lejos, enRuta[i].kmRuta); });
+    return {ok:false, paradas:[], pos: lejos || (cfg.bateria - reserva) / k, soc: reserva};
+  }
+  // Reconstruir las paradas
+  const idx = []; let cur = fin.i;
+  while (cur >= 0){ idx.unshift(cur); cur = best[cur].prev; }
+  const paradas = idx.map((i, t) => {
+    const e = enRuta[i];
+    const socLlegada = best[i].socLlegada;
+    const socSalida = t === idx.length - 1 ? fin.salida : best[idx[t+1]].salida;
+    const kwhCarga = Math.max(0, socSalida - socLlegada) / 100 * coche.kwh;
+    return {...e, socLlegada, socSalida, kwhCarga, minutos: kwhCarga / potencia(e, socSalida) * 60 + 4};
+  });
+  return {ok:true, paradas, llegada: fin.llegada};
+}
+
+let capaRuta = null;
+const fmtH = min => { const h = Math.floor(min/60), m = Math.round(min%60); return h ? `${h} h ${m} min` : `${m} min`; };
+
+$('rCalcular').onclick = async () => {
+  const out = $('rResultado');
+  out.innerHTML = '<div class="muted" style="margin-top:10px">Calculando…</div>';
+  try {
+    if (!DATA) throw new Error('Aún no se han cargado los cargadores');
+    const origen = lugares.origen || ($('rOrigen').value.trim() ? null : await miUbicacion());
+    if (!origen) throw new Error('Elige el origen de la lista de sugerencias');
+    const destino = lugares.destino;
+    if (!destino) throw new Error('Escribe el destino y elígelo de la lista');
+    const url = `https://router.project-osrm.org/route/v1/driving/${origen.lon},${origen.lat};${destino.lon},${destino.lat}?overview=full&geometries=geojson`;
+    const r = await fetch(url).then(x => x.json());
+    if (!r.routes || !r.routes.length) throw new Error('No se encontró ruta');
+    const ruta = r.routes[0], coords = ruta.geometry.coordinates;
+    const cumKm = [0];
+    for (let i = 1; i < coords.length; i++)
+      cumKm.push(cumKm[i-1] + km([coords[i-1][1], coords[i-1][0]], [coords[i][1], coords[i][0]]));
+    // Ajuste a la distancia real de carretera
+    const totalKm = ruta.distance / 1000, f = totalKm / cumKm[cumKm.length-1];
+    for (let i = 0; i < cumKm.length; i++) cumKm[i] *= f;
+
+    const coche = cocheActual();
+    let enRuta = cargadoresEnRuta(coords, cumKm, rutaCfg.minKw, rutaCfg.pasillo);
+    let plan = planificar(totalKm, enRuta, coche, rutaCfg);
+    let aviso = '';
+    if (!plan.ok && rutaCfg.minKw > 50){ // segundo intento con cargadores de 50 kW
+      enRuta = cargadoresEnRuta(coords, cumKm, 50, rutaCfg.pasillo);
+      const p2 = planificar(totalKm, enRuta, coche, rutaCfg);
+      if (p2.ok){ plan = p2; aviso = `Con cargadores de ${rutaCfg.minKw} kW o más no llegabas: he incluido los de 50 kW.`; }
+    }
+    pintaRuta(coords, plan, origen, destino, enRuta);
+    pintaResultado(plan, totalKm, ruta.duration/60, coche, origen, destino, aviso);
+  } catch(e){
+    out.innerHTML = `<div class="aviso">${esc(e.message || 'Error al calcular la ruta')}</div>`;
+  }
+};
+
+function quitarRuta(){
+  if (capaRuta) map.removeLayer(capaRuta);
+  capaRuta = null;
+  if (!map.hasLayer(cluster)) map.addLayer(cluster);
+  btnQuitar.style.display = 'none';
+}
+const btnQuitar = document.createElement('button');
+btnQuitar.className = 'chip'; btnQuitar.textContent = '✕ Quitar ruta';
+btnQuitar.style.cssText = 'position:fixed;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:900;display:none';
+btnQuitar.onclick = quitarRuta;
+document.body.appendChild(btnQuitar);
+
+function pintaRuta(coords, plan, origen, destino, enRuta){
+  if (capaRuta) map.removeLayer(capaRuta);
+  capaRuta = L.layerGroup().addTo(map);
+  // Mientras hay ruta, solo se ven los cargadores del camino
+  map.removeLayer(cluster);
+  btnQuitar.style.display = 'block';
+  const enParada = new Set(plan.paradas.map(p => p.c));
+  enRuta.forEach(e => { if (!enParada.has(e.c))
+    L.marker([e.c.lat, e.c.lon], {icon: iconFor(e.c.kw)}).on('click', () => openCharger(e.c)).addTo(capaRuta); });
+  const linea = L.polyline(coords.map(([lo,la]) => [la,lo]), {color:'#38bdf8', weight:5, opacity:.85}).addTo(capaRuta);
+  L.circleMarker([origen.lat, origen.lon], {radius:7, color:'#fff', weight:2, fillColor:'#0ea5e9', fillOpacity:1}).addTo(capaRuta);
+  L.circleMarker([destino.lat, destino.lon], {radius:7, color:'#fff', weight:2, fillColor:'#ef4444', fillOpacity:1}).addTo(capaRuta);
+  plan.paradas.forEach((p,i) => {
+    L.marker([p.c.lat, p.c.lon], {icon: L.divIcon({className:'', html:`<div class="pinStop">${i+1}</div>`, iconSize:[26,26]}), zIndexOffset:1000})
+      .on('click', () => openCharger(p.c)).addTo(capaRuta);
+  });
+  map.fitBounds(linea.getBounds(), {padding:[30,30]});
+}
+
+function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, aviso){
+  const out = $('rResultado');
+  const minCarga = plan.paradas.reduce((s,p) => s + p.minutos, 0);
+  const wp = plan.paradas.map(p => `${p.c.lat},${p.c.lon}`).join('|');
+  const nav = `https://www.google.com/maps/dir/?api=1&origin=${origen.lat},${origen.lon}&destination=${destino.lat},${destino.lon}` +
+              (wp ? `&waypoints=${encodeURIComponent(wp)}` : '') + '&travelmode=driving';
+  let html = '';
+  if (!plan.ok){
+    html += `<div class="aviso">⚠️ No encuentro cómo llegar con esta configuración: no hay cargadores alcanzables a partir del km ${Math.round(plan.pos)}.
+      Prueba a ampliar el desvío máximo, bajar la potencia mínima o subir "Cargar hasta".</div>`;
+  }
+  if (aviso) html += `<div class="aviso">${esc(aviso)}</div>`;
+  html += `<div class="resumen">
+    <div><b>${Math.round(totalKm)} km</b><span class="muted">distancia</span></div>
+    <div><b>${fmtH(minConduccion + minCarga)}</b><span class="muted">${plan.paradas.length ? 'con cargas' : 'conduciendo'}</span></div>
+    <div><b>${plan.ok ? Math.round(plan.llegada) + ' %' : '—'}</b><span class="muted">al llegar</span></div>
+  </div>`;
+  if (plan.ok && !plan.paradas.length){
+    html += `<div class="stop">✅ <b>No necesitas parar.</b> Sales con ${rutaCfg.bateria} % y llegas con unos ${Math.round(plan.llegada)} %.</div>`;
+  }
+  plan.paradas.forEach((p,i) => {
+    const a = appFor(p.c.o);
+    html += `<div class="stop">
+      <div><span class="n">${i+1}</span><b>${esc(p.c.n || p.c.o)}</b></div>
+      <div class="muted" style="margin:4px 0">${esc(p.c.o)} · km ${Math.round(p.kmRuta)}${p.desvio > 0.3 ? ` · ${p.desvio.toFixed(1)} km de desvío` : ''}</div>
+      <div class="row" style="margin:6px 0">
+        <span class="tag" style="color:${colorKw(p.c.kw)}"><b>${p.c.kw} kW</b></span>
+        <span class="tag">Llegas con ${Math.round(p.socLlegada)} %</span>
+        <span class="tag">Cargar a ${Math.round(p.socSalida)} %</span>
+        <span class="tag">≈ ${Math.round(p.minutos)} min</span>
+      </div>
+      <div class="two">
+        <a class="act main" data-app="${i}" href="${esc(appLink(a))}" style="padding:10px">Abrir ${esc(a ? a.nombre : 'app')}</a>
+        <button class="act sec" data-ver="${i}" style="padding:10px">Ver ficha</button>
+      </div>
+    </div>`;
+  });
+  html += `<a class="act sec" target="_blank" rel="noopener" href="${esc(nav)}" style="margin-top:6px">🗺️ Navegar con Google Maps${plan.paradas.length ? ' (con paradas)' : ''}</a>
+    <div class="muted" style="margin-top:8px">Cálculo para ${esc(coche.nombre)}: ${coche.kwh} kWh útiles, ${coche.consumo} kWh/100 km. Tiempos de carga aproximados.</div>`;
+  out.innerHTML = html;
+  out.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => openCharger(plan.paradas[+b.dataset.ver].c));
+  out.querySelectorAll('[data-app]').forEach(b => {
+    const a = appFor(plan.paradas[+b.dataset.app].c.o);
+    if (NATIVE && a && a.pkg) b.onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
+  });
+}
