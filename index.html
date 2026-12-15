@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cargadores rápidos</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="lib/MarkerCluster.css">
+<link rel="stylesheet" href="lib/MarkerCluster.Default.css">
+<style>
+  :root{
+    --bg:#0f172a; --panel:#111827; --card:#1f2937; --line:#334155;
+    --txt:#f1f5f9; --muted:#94a3b8; --acc:#22c55e;
+    --p50:#22c55e; --p100:#3b82f6; --p150:#a855f7;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  #map{position:fixed;inset:0}
+  .bar{position:fixed;top:0;left:0;right:0;z-index:1000;display:flex;gap:8px;align-items:center;
+    padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;background:linear-gradient(var(--bg) 70%,transparent)}
+  .bar h1{font-size:16px;margin:0 auto 0 4px;white-space:nowrap}
+  .chips{display:flex;gap:6px}
+  .chip,.btn-ic{border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:999px;
+    padding:7px 11px;font-size:14px;cursor:pointer}
+  .chip.on{background:var(--acc);border-color:var(--acc);color:#052e16;font-weight:700}
+  .btn-ic{width:38px;height:38px;padding:0;display:grid;place-items:center;font-size:18px}
+  .pin{width:16px;height:16px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0006}
+  .marker-cluster{background:#22c55e55!important}
+  .marker-cluster div{background:#15803d!important;color:#fff;font-weight:700}
+  .sheet{position:fixed;left:0;right:0;bottom:0;z-index:1100;background:var(--panel);
+    border-radius:18px 18px 0 0;padding:14px 16px calc(env(safe-area-inset-bottom) + 16px);
+    box-shadow:0 -6px 24px #0008;transform:translateY(110%);transition:transform .2s;max-height:80vh;overflow:auto}
+  .sheet.open{transform:none}
+  .grab{width:40px;height:4px;background:var(--line);border-radius:2px;margin:0 auto 10px}
+  .sheet h2{margin:0 0 2px;font-size:18px}
+  .muted{color:var(--muted);font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .tag{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:13px}
+  .kw{font-weight:800;font-size:22px}
+  .status{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+  .dot{width:10px;height:10px;border-radius:50%;background:#64748b}
+  .actions{display:grid;gap:8px;margin-top:12px}
+  .act{display:block;text-align:center;text-decoration:none;border-radius:12px;padding:13px;font-weight:700;
+    font-size:16px;border:0;cursor:pointer;width:100%}
+  .act.main{background:var(--acc);color:#052e16}
+  .act.sec{background:var(--card);color:var(--txt);border:1px solid var(--line)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .close{position:absolute;right:12px;top:10px;background:none;border:0;color:var(--muted);font-size:22px;cursor:pointer}
+  .msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1200;background:var(--panel);
+    border:1px solid var(--line);padding:18px;border-radius:14px;max-width:340px;text-align:center}
+  .count{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:900;
+    background:#0f172acc;padding:4px 9px;border-radius:8px;font-size:12px;color:var(--muted)}
+  label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}
+  input,select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:15px}
+  .app-item,.op-item{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--bg)}
+  .op-item{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center}
+  .op-item span{font-size:14px;overflow:hidden;text-overflow:ellipsis}
+  h3{margin:18px 0 6px;font-size:15px}
+  .small-btn{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:5px 9px;cursor:pointer;margin-top:6px}
+  .legend{display:flex;gap:10px;font-size:12px;color:var(--muted);margin-top:4px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="bar">
+  <h1>⚡ Cargadores</h1>
+  <div class="chips" id="chips">
+    <button class="chip on" data-kw="50">50+</button>
+    <button class="chip" data-kw="100">100+</button>
+    <button class="chip" data-kw="150">150+</button>
+  </div>
+  <button class="btn-ic" id="btnLoc" title="Mi ubicación">📍</button>
+  <button class="btn-ic" id="btnCfg" title="Ajustes">⚙️</button>
+</div>
+<div class="count" id="count"></div>
+
+<!-- Ficha del cargador -->
+<div class="sheet" id="sheet">
+  <button class="close" data-close="sheet">✕</button>
+  <div class="grab"></div>
+  <div id="sheetBody"></div>
+</div>
+
+<!-- Ajustes -->
+<div class="sheet" id="cfg">
+  <button class="close" data-close="cfg">✕</button>
+  <div class="grab"></div>
+  <h2>Ajustes</h2>
+  <div class="muted">Qué app se abre con cada operador. Se guarda en este móvil.</div>
+
+  <h3>Mis apps de recarga</h3>
+  <div class="muted">Para el paquete, pega el enlace de la app en Google Play (el que lleva <b>id=</b>) o el nombre del paquete.</div>
+  <div id="appsList"></div>
+  <button class="small-btn" id="addApp">+ Añadir app</button>
+
+  <h3>App por defecto</h3>
+  <select id="defApp"></select>
+
+  <h3>Operadores</h3>
+  <div class="muted">Ordenados por número de cargadores. Si no eliges, se usa la app por defecto (o la que coincida por nombre).</div>
+  <input id="opFilter" placeholder="Buscar operador…" style="margin-top:8px">
+  <div id="opsList"></div>
+
+  <h3>Datos</h3>
+  <div class="muted" id="dataInfo"></div>
+  <div class="legend"><span><i style="background:var(--p50)"></i>50–99 kW</span><span><i style="background:var(--p100)"></i>100–149 kW</span><span><i style="background:var(--p150)"></i>150+ kW</span></div>
+  <button class="small-btn" id="resetCfg">Restablecer ajustes</button>
+</div>
+
+<script src="lib/leaflet.js"></script>
+<script src="lib/leaflet.markercluster.js"></script>
+<script>
+'use strict';
+// ---------- Ajustes guardados ----------
+const DEFAULT_APPS = [
+  {id:'electroverse', nombre:'Electroverse', pkg:''},
+  {id:'zunder',       nombre:'Zunder',       pkg:''},
+  {id:'eranovum',     nombre:'Eranovum',     pkg:''},
+];
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} },
+  del(k){ try{ localStorage.removeItem(k); }catch(e){} }
+};
+let apps   = store.get('apps', DEFAULT_APPS);
+let opMap  = store.get('opMap', {});           // operador -> id de app
+let defApp = store.get('defApp', 'electroverse');
+let minKw  = store.get('minKw', 50);
+let myPos  = null;
+
+function save(){ store.set('apps', apps); store.set('opMap', opMap); store.set('defApp', defApp); }
+
+// Extrae el paquete de un enlace de Play Store o lo deja tal cual
+function cleanPkg(s){
+  s = (s||'').trim();
+  const m = s.match(/[?&]id=([\w.]+)/);
+  return m ? m[1] : s.replace(/\s+/g,'');
+}
+const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+
+// Qué app toca para un operador
+function appFor(op){
+  const id = opMap[op];
+  let a = apps.find(x => x.id === id);
+  if (!a){ // coincidencia por nombre (p.ej. operador "Zunder" -> app Zunder)
+    const n = norm(op);
+    a = apps.find(x => x.nombre && n.includes(norm(x.nombre)));
+  }
+  return a || apps.find(x => x.id === defApp) || apps[0];
+}
+
+// Enlace para abrir una app Android por paquete (con Play Store si no está instalada)
+function appLink(a){
+  if (!a) return '#';
+  if (!a.pkg){
+    return 'https://play.google.com/store/search?q=' + encodeURIComponent(a.nombre) + '&c=apps';
+  }
+  const play = 'https://play.google.com/store/apps/details?id=' + a.pkg;
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  if (!isAndroid) return play;
+  return 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package='
+    + a.pkg + ';S.browser_fallback_url=' + encodeURIComponent(play) + ';end';
+}
+
+// ---------- Mapa ----------
+const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView([43.5, -5.9], 9); // Asturias
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '© OpenStreetMap · Datos: DGT/MITERD'
+}).addTo(map);
+const cluster = L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:45, disableClusteringAtZoom:13});
+map.addLayer(cluster);
+
+const colorKw = kw => kw >= 150 ? 'var(--p150)' : kw >= 100 ? 'var(--p100)' : 'var(--p50)';
+const iconCache = {};
+function iconFor(kw){
+  const c = colorKw(kw);
+  return iconCache[c] || (iconCache[c] = L.divIcon({className:'', html:`<div class="pin" style="background:${c}"></div>`, iconSize:[16,16]}));
+}
+
+let DATA = null;
+function render(){
+  cluster.clearLayers();
+  if (!DATA) return;
+  const list = DATA.cargadores.filter(c => c.kw >= minKw);
+  cluster.addLayers(list.map(c => L.marker([c.lat, c.lon], {icon: iconFor(c.kw)}).on('click', () => openCharger(c))));
+  document.getElementById('count').textContent = list.length + ' cargadores · ' + minKw + ' kW o más';
+}
+
+function km(a, b){
+  const R = 6371, t = x => x*Math.PI/180;
+  const dLa = t(b[0]-a[0]), dLo = t(b[1]-a[1]);
+  const h = Math.sin(dLa/2)**2 + Math.cos(t(a[0]))*Math.cos(t(b[0]))*Math.sin(dLo/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+
+// Nombre legible de los conectores DATEX
+const CON = {iec62196T2COMBO:'CCS2', iec62196T2:'Tipo 2', chademo:'CHAdeMO', iec62196T1COMBO:'CCS1', teslaS:'Tesla', iec62196T3A:'Tipo 3A', iec62196T3C:'Tipo 3C', domesticF:'Schuko'};
+
+function openCharger(c){
+  const a = appFor(c.o);
+  const cons = Object.entries(c.con||{}).map(([k,v]) => `<span class="tag">${esc(CON[k]||k)}${v?' · '+v+' kW':''}</span>`).join('');
+  const dist = myPos ? ` · a ${km(myPos,[c.lat,c.lon]).toFixed(1)} km` : '';
+  // Estado: el JSON aún no trae disponibilidad; preparado para cuando la tenga (c.st)
+  const st = {available:['#22c55e','Libre'], occupied:['#f59e0b','Ocupado'], outoforder:['#ef4444','Fuera de servicio']}[c.st] || ['#64748b','Disponibilidad: sin datos'];
+  document.getElementById('sheetBody').innerHTML = `
+    <h2>${esc(c.n || c.o)}</h2>
+    <div class="muted">${esc(c.o)}${dist}</div>
+    <div class="row" style="align-items:center">
+      <span class="kw" style="color:${colorKw(c.kw)}">${c.kw} kW</span>
+      ${c.pts ? `<span class="tag">${c.pts} puntos</span>` : ''}
+      <span class="status"><span class="dot" style="background:${st[0]}"></span>${st[1]}</span>
+    </div>
+    ${cons ? `<div class="row">${cons}</div>` : ''}
+    ${c.dir ? `<div class="muted">${esc(c.dir)}</div>` : ''}
+    <div class="actions">
+      <a class="act main" href="${esc(appLink(a))}">Abrir ${esc(a ? a.nombre : 'app')}</a>
+      <div class="two">
+        <a class="act sec" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}">🧭 Cómo llegar</a>
+        <a class="act sec" target="_blank" rel="noopener" href="https://www.mapareve.es/mapa-puntos-recarga">Ver en REVE</a>
+      </div>
+      <button class="act sec" id="chgApp">Cambiar app para ${esc(c.o)}</button>
+    </div>`;
+  document.getElementById('chgApp').onclick = () => { openCfg(c.o); };
+  show('sheet');
+}
+
+function show(id){ document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('open', s.id === id)); }
+function hide(){ document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open')); }
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = hide);
+map.on('click', hide);
+
+// ---------- Filtros y ubicación ----------
+document.querySelectorAll('#chips .chip').forEach(b => {
+  b.classList.toggle('on', +b.dataset.kw === minKw);
+  b.onclick = () => {
+    minKw = +b.dataset.kw; store.set('minKw', minKw);
+    document.querySelectorAll('#chips .chip').forEach(x => x.classList.toggle('on', x === b));
+    render();
+  };
+});
+let posMarker = null;
+document.getElementById('btnLoc').onclick = () => {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(p => {
+    myPos = [p.coords.latitude, p.coords.longitude];
+    if (posMarker) posMarker.setLatLng(myPos);
+    else posMarker = L.circleMarker(myPos, {radius:8, color:'#fff', weight:2, fillColor:'#0ea5e9', fillOpacity:1}).addTo(map);
+    map.setView(myPos, 12);
+  }, () => alert('No se pudo obtener la ubicación'), {enableHighAccuracy:true, timeout:10000});
+};
+
+// ---------- Ajustes ----------
+function appOptions(sel, withAuto){
+  return (withAuto ? `<option value="">Automática</option>` : '') +
+    apps.map(a => `<option value="${esc(a.id)}"${a.id===sel?' selected':''}>${esc(a.nombre)}</option>`).join('');
+}
+function renderApps(){
+  const box = document.getElementById('appsList');
+  box.innerHTML = apps.map((a,i) => `
+    <div class="app-item">
+      <label>Nombre</label><input data-i="${i}" data-f="nombre" value="${esc(a.nombre)}">
+      <label>Paquete Android ${a.pkg ? '' : '<span style="color:#f59e0b">(sin poner: abrirá la búsqueda en Play Store)</span>'}</label>
+      <input data-i="${i}" data-f="pkg" value="${esc(a.pkg)}" placeholder="https://play.google.com/store/apps/details?id=...">
+      <button class="small-btn" data-del="${i}">Quitar</button>
+    </div>`).join('');
+  box.querySelectorAll('input').forEach(inp => inp.onchange = () => {
+    const a = apps[+inp.dataset.i];
+    a[inp.dataset.f] = inp.dataset.f === 'pkg' ? cleanPkg(inp.value) : inp.value.trim();
+    save(); renderApps(); renderCfgSelects();
+  });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if (apps.length <= 1) return;
+    apps.splice(+b.dataset.del, 1); save(); renderApps(); renderCfgSelects();
+  });
+}
+document.getElementById('addApp').onclick = () => {
+  apps.push({id:'app'+Date.now(), nombre:'Nueva app', pkg:''}); save(); renderApps(); renderCfgSelects();
+};
+function renderCfgSelects(){
+  const d = document.getElementById('defApp');
+  d.innerHTML = appOptions(defApp, false);
+  d.onchange = () => { defApp = d.value; save(); };
+  renderOps();
+}
+function renderOps(focus){
+  const box = document.getElementById('opsList');
+  if (!DATA){ box.innerHTML = '<div class="muted">Sin datos cargados.</div>'; return; }
+  const q = norm(document.getElementById('opFilter').value);
+  const counts = {};
+  DATA.cargadores.forEach(c => counts[c.o] = (counts[c.o]||0) + 1);
+  let ops = Object.entries(counts).sort((a,b) => b[1]-a[1]);
+  if (q) ops = ops.filter(([o]) => norm(o).includes(q));
+  box.innerHTML = ops.slice(0, 80).map(([o,n]) => `
+    <div class="op-item"><span title="${esc(o)}">${esc(o)} <span class="muted">(${n})</span></span>
+    <select data-op="${esc(o)}">${appOptions(opMap[o]||'', true)}</select></div>`).join('');
+  box.querySelectorAll('select').forEach(s => s.onchange = () => {
+    if (s.value) opMap[s.dataset.op] = s.value; else delete opMap[s.dataset.op];
+    save();
+  });
+}
+document.getElementById('opFilter').oninput = () => renderOps();
+function openCfg(op){
+  document.getElementById('opFilter').value = op || '';
+  renderApps(); renderCfgSelects(); show('cfg');
+  if (op) setTimeout(() => document.getElementById('opFilter').scrollIntoView({block:'start'}), 250);
+}
+document.getElementById('btnCfg').onclick = () => openCfg('');
+document.getElementById('resetCfg').onclick = () => {
+  if (!confirm('¿Volver a los ajustes iniciales?')) return;
+  ['apps','opMap','defApp'].forEach(store.del);
+  apps = JSON.parse(JSON.stringify(DEFAULT_APPS)); opMap = {}; defApp = 'electroverse';
+  openCfg('');
+};
+
+// ---------- Carga de datos ----------
+function message(html){
+  const m = document.createElement('div'); m.className = 'msg'; m.innerHTML = html; document.body.appendChild(m);
+}
+fetch('chargers.json', {cache:'no-cache'})
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(d => {
+    DATA = d; render();
+    const f = new Date(d.generado);
+    document.getElementById('dataInfo').textContent =
+      `${d.cargadores.length} cargadores de ${d.min_kw} kW o más (de ${d.total_emplazamientos} emplazamientos). ` +
+      `Actualizado: ${isNaN(f) ? d.generado : f.toLocaleString('es-ES')}. Fuente: ${d.fuente}.`;
+  })
+  .catch(() => message('<b>Aún no hay datos</b><p class="muted">Falta el archivo <code>chargers.json</code>. En GitHub, entra en <b>Actions → Actualizar cargadores → Run workflow</b> y espera un par de minutos.</p>'));
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>

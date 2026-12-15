@@ -1,0 +1,32 @@
+name: Actualizar cargadores
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # todas las noches (hora UTC)
+  workflow_dispatch:        # botón "Run workflow" para lanzarlo a mano
+
+permissions:
+  contents: write
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descargar puntos de recarga de la DGT
+        run: |
+          curl -fsSL --retry 3 -m 300 -o electrolineras.xml \
+            https://infocar.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml
+          ls -lh electrolineras.xml
+
+      - name: Convertir a JSON (50 kW o más)
+        run: python3 tools/convert.py electrolineras.xml chargers.json 50
+
+      - name: Guardar cambios
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add chargers.json
+          git diff --cached --quiet || git commit -m "Actualizar cargadores $(date -u +%F)"
+          git push
