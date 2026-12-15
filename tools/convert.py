@@ -78,7 +78,17 @@ def address(site):
             for v in text_values(e):
                 if v not in parts:
                     parts.append(v)
-    return ', '.join(parts)[:200]
+    txt = ', '.join(parts)
+    out = []
+    for seg in txt.split(', '):
+        if seg.startswith(('Comunidad Autónoma', 'Principado de', 'Región de', 'Comunitat', 'Comunidad de', 'Comunidad Foral')):
+            continue
+        for lab in ('Dirección: ', 'Municipio: ', 'Provincia: ', 'Código postal: '):
+            if seg.startswith(lab):
+                seg = seg[len(lab):]
+        if seg and seg not in out:
+            out.append(seg)
+    return ', '.join(out)[:200]
 
 
 def coords(site):
