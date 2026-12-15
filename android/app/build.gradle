@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'es.javimanza.cargadores'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'es.javimanza.cargadores'
+        minSdk 26
+        targetSdk 34
+        // El número de versión lo pone GitHub en cada compilación
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+        versionName "1.0." + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+    }
+
+    // Firma fija: así cada APK nueva se instala encima de la anterior
+    signingConfigs {
+        fija {
+            storeFile file('firma.keystore')
+            storePassword 'cargadores'
+            keyAlias 'cargadores'
+            keyPassword 'cargadores'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.fija
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

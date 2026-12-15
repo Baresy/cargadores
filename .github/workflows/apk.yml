@@ -1,0 +1,38 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compilar
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Publicar en Releases (enlace fijo de descarga)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk cargadores.apk
+          ls -lh cargadores.apk
+          TAG="apk-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" cargadores.apk --title "Cargadores APK ${GITHUB_RUN_NUMBER}" \
+            --notes "Descarga: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/cargadores.apk" --latest

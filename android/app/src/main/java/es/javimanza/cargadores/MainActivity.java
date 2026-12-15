@@ -1,0 +1,187 @@
+package es.javimanza.cargadores;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Envoltorio Android de la web https://baresy.github.io/cargadores/
+ * La web se carga siempre en vivo (los cambios en la web llegan sin reinstalar).
+ * Añade un puente "Android" para abrir otras apps directamente y listar las instaladas.
+ */
+public class MainActivity extends Activity {
+
+    private static final String URL_APP = "https://baresy.github.io/cargadores/";
+    private static final String HOST_APP = "baresy.github.io";
+    private static final int PERMISO_UBICACION = 1;
+
+    private WebView web;
+    private GeolocationPermissions.Callback geoCallback;
+    private String geoOrigin;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setGeolocationEnabled(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setUserAgentString(s.getUserAgentString() + " CargadoresApp/1");
+
+        web.addJavascriptInterface(new Puente(), "Android");
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                Uri uri = req.getUrl();
+                // Las páginas de la propia app se quedan dentro; todo lo demás se abre fuera
+                if (HOST_APP.equals(uri.getHost()) && uri.getPath() != null && uri.getPath().startsWith("/cargadores")) {
+                    return false;
+                }
+                abrirFuera(uri.toString());
+                return true;
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(origin, true, false);
+                } else {
+                    geoOrigin = origin;
+                    geoCallback = callback;
+                    requestPermissions(new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, PERMISO_UBICACION);
+                }
+            }
+        });
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState);
+        else web.loadUrl(URL_APP);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == PERMISO_UBICACION && geoCallback != null) {
+            boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            geoCallback.invoke(geoOrigin, ok, false);
+            geoCallback = null;
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        web.saveState(out);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    private void abrirFuera(String url) {
+        try {
+            Intent i;
+            if (url.startsWith("intent:")) {
+                i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+            } else {
+                i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo abrir", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Funciones que la web puede llamar como window.Android.xxx() */
+    private class Puente {
+
+        /** Abre una app instalada como si pulsaras su icono. Si no está, abre su ficha en Play Store. */
+        @JavascriptInterface
+        public boolean abrirApp(String paquete) {
+            if (paquete == null || paquete.isEmpty()) return false;
+            Intent i = getPackageManager().getLaunchIntentForPackage(paquete);
+            try {
+                if (i != null) {
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    return true;
+                }
+                Intent play = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + paquete));
+                play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(play);
+            } catch (ActivityNotFoundException e) {
+                abrirFuera("https://play.google.com/store/apps/details?id=" + paquete);
+            }
+            return false;
+        }
+
+        /** Lista de apps instaladas (nombre y paquete) en JSON, ordenada por nombre. */
+        @JavascriptInterface
+        public String appsInstaladas() {
+            PackageManager pm = getPackageManager();
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> lista = pm.queryIntentActivities(main, 0);
+            List<String[]> apps = new ArrayList<>();
+            for (ResolveInfo r : lista) {
+                String pkg = r.activityInfo.packageName;
+                if (pkg.equals(getPackageName())) continue;
+                apps.add(new String[]{String.valueOf(r.loadLabel(pm)), pkg});
+            }
+            Collections.sort(apps, (a, b) -> a[0].compareToIgnoreCase(b[0]));
+            JSONArray arr = new JSONArray();
+            try {
+                String ultimo = "";
+                for (String[] a : apps) {
+                    if (a[1].equals(ultimo)) continue;
+                    ultimo = a[1];
+                    JSONObject o = new JSONObject();
+                    o.put("nombre", a[0]);
+                    o.put("pkg", a[1]);
+                    arr.put(o);
+                }
+            } catch (Exception ignored) { }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public String version() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+    }
+}

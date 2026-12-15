@@ -93,6 +93,11 @@
   <div class="grab"></div>
   <h2>Ajustes</h2>
   <div class="muted">Qué app se abre con cada operador. Se guarda en este móvil.</div>
+  <div id="apkBox" style="display:none;margin-top:10px" class="app-item">
+    <b>📲 App Android</b>
+    <div class="muted" style="margin:4px 0 8px">Desde Chrome, Android no deja abrir Zunder, Electroverse… directamente. Con la app sí.</div>
+    <a class="act main" href="https://github.com/Baresy/cargadores/releases/latest/download/cargadores.apk">Descargar APK</a>
+  </div>
 
   <h3>Mis apps de recarga</h3>
   <div class="muted">Para el paquete, pega el enlace de la app en Google Play (el que lleva <b>id=</b>) o el nombre del paquete.</div>
@@ -132,9 +137,25 @@ let apps   = store.get('apps', DEFAULT_APPS);
 let opMap  = store.get('opMap', {});           // operador -> id de app
 let defApp = store.get('defApp', 'electroverse');
 let minKw  = store.get('minKw', 50);
+const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 let myPos  = null;
 
 function save(){ store.set('apps', apps); store.set('opMap', opMap); store.set('defApp', defApp); }
+
+// Dentro de la APK existe window.Android (abre apps directamente y lista las instaladas)
+const NATIVE = !!(window.Android && window.Android.abrirApp);
+let instaladas = [];
+if (NATIVE){
+  try { instaladas = JSON.parse(window.Android.appsInstaladas()) || []; } catch(e){ instaladas = []; }
+  // Si una app no tiene paquete, se busca entre las instaladas por nombre
+  let cambio = false;
+  apps.forEach(a => {
+    if (a.pkg) return;
+    const hit = instaladas.find(x => norm(x.nombre).includes(norm(a.nombre)));
+    if (hit){ a.pkg = hit.pkg; cambio = true; }
+  });
+  if (cambio) save();
+}
 
 // Extrae el paquete de un enlace de Play Store o lo deja tal cual
 function cleanPkg(s){
@@ -142,7 +163,6 @@ function cleanPkg(s){
   const m = s.match(/[?&]id=([\w.]+)/);
   return m ? m[1] : s.replace(/\s+/g,'');
 }
-const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 
 // Qué app toca para un operador
 function appFor(op){
@@ -220,7 +240,7 @@ function openCharger(c){
     ${cons ? `<div class="row">${cons}</div>` : ''}
     ${c.dir ? `<div class="muted">${esc(c.dir)}</div>` : ''}
     <div class="actions">
-      <a class="act main" href="${esc(appLink(a))}">Abrir ${esc(a ? a.nombre : 'app')}</a>
+      <a class="act main" id="openApp" href="${esc(appLink(a))}">Abrir ${esc(a ? a.nombre : 'app')}</a>
       <div class="two">
         <a class="act sec" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}">🧭 Cómo llegar</a>
         <a class="act sec" target="_blank" rel="noopener" href="https://www.mapareve.es/mapa-puntos-recarga">Ver en REVE</a>
@@ -228,6 +248,9 @@ function openCharger(c){
       <button class="act sec" id="chgApp">Cambiar app para ${esc(c.o)}</button>
     </div>`;
   document.getElementById('chgApp').onclick = () => { openCfg(c.o); };
+  if (NATIVE && a && a.pkg){
+    document.getElementById('openApp').onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
+  }
   show('sheet');
 }
 
@@ -266,6 +289,9 @@ function renderApps(){
   box.innerHTML = apps.map((a,i) => `
     <div class="app-item">
       <label>Nombre</label><input data-i="${i}" data-f="nombre" value="${esc(a.nombre)}">
+      ${NATIVE ? `<label>App del móvil</label>
+      <select data-pick="${i}"><option value="">— Elegir de las instaladas —</option>${instaladas.map(x =>
+        `<option value="${esc(x.pkg)}"${x.pkg===a.pkg?' selected':''}>${esc(x.nombre)}</option>`).join('')}</select>` : ''}
       <label>Paquete Android ${a.pkg ? '' : '<span style="color:#f59e0b">(sin poner: abrirá la búsqueda en Play Store)</span>'}</label>
       <input data-i="${i}" data-f="pkg" value="${esc(a.pkg)}" placeholder="https://play.google.com/store/apps/details?id=...">
       <button class="small-btn" data-del="${i}">Quitar</button>
@@ -273,6 +299,13 @@ function renderApps(){
   box.querySelectorAll('input').forEach(inp => inp.onchange = () => {
     const a = apps[+inp.dataset.i];
     a[inp.dataset.f] = inp.dataset.f === 'pkg' ? cleanPkg(inp.value) : inp.value.trim();
+    save(); renderApps(); renderCfgSelects();
+  });
+  box.querySelectorAll('[data-pick]').forEach(sel => sel.onchange = () => {
+    if (!sel.value) return;
+    const a = apps[+sel.dataset.pick], x = instaladas.find(y => y.pkg === sel.value);
+    a.pkg = sel.value;
+    if (x && (!a.nombre || a.nombre === 'Nueva app')) a.nombre = x.nombre;
     save(); renderApps(); renderCfgSelects();
   });
   box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
@@ -334,6 +367,7 @@ fetch('chargers.json', {cache:'no-cache'})
   })
   .catch(() => message('<b>Aún no hay datos</b><p class="muted">Falta el archivo <code>chargers.json</code>. En GitHub, entra en <b>Actions → Actualizar cargadores → Run workflow</b> y espera un par de minutos.</p>'));
 
+if (!NATIVE && /Android/i.test(navigator.userAgent)) document.getElementById('apkBox').style.display = 'block';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
