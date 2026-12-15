@@ -16,9 +16,14 @@ jobs:
 
       - name: Descargar puntos de recarga de la DGT
         run: |
-          curl -fsSL --retry 3 -m 300 -o electrolineras.xml \
-            https://infocar.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml
+          for URL in \
+            https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml \
+            https://infocar.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml; do
+            echo "Probando $URL"
+            if curl -fsSL --retry 3 --retry-all-errors -m 600 -A "Mozilla/5.0 (cargadores app)" -o electrolineras.xml "$URL"; then break; fi
+          done
           ls -lh electrolineras.xml
+          head -c 1500 electrolineras.xml; echo
 
       - name: Convertir a JSON (50 kW o más)
         run: python3 tools/convert.py electrolineras.xml chargers.json 50
