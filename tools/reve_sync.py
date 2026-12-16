@@ -32,7 +32,8 @@ class Limite(Exception):
 def pedir(ruta, params):
     url = BASE + ruta + '?' + urllib.parse.urlencode(params)
     for intento in range(6):
-        req = urllib.request.Request(url, headers={'x-api-key': KEY, 'Accept': 'application/json'})
+        req = urllib.request.Request(url, headers={'x-api-key': KEY, 'Accept': 'application/json',
+                                                   'User-Agent': 'curl/8.5.0'})
         try:
             with urllib.request.urlopen(req, timeout=180) as r:
                 return json.load(r)
@@ -137,6 +138,8 @@ def main():
             print('Actualizados:', len(cambios))
     except Limite:
         print('Límite de uso de REVE alcanzado: se continúa en la próxima ejecución.')
+    except Exception as e:  # cualquier otro fallo: se guarda lo que haya y la app sigue con lo anterior
+        print('ERROR descargando REVE:', e)
 
     estado['loc'] = locs
     with open(ruta, 'w', encoding='utf-8') as f:
