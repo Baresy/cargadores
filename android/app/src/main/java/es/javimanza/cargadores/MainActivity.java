@@ -260,7 +260,7 @@ public class MainActivity extends Activity {
                 JSONObject out = new JSONObject();
                 try {
                     JSONArray ids = new JSONArray(idsJson);
-                    int n = Math.min(ids.length(), 12);
+                    int n = Math.min(ids.length(), 40);
                     java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
                     java.util.List<java.util.concurrent.Future<JSONObject>> fs = new java.util.ArrayList<>();
                     for (int i = 0; i < n; i++) {

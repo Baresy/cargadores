@@ -358,6 +358,20 @@ $('rCalcular').onclick = async () => {
       const p2 = planificar(totalKm, enRuta, coche, rutaCfg);
       if (p2.ok){ plan = p2; aviso = `Con cargadores de ${rutaCfg.minKw} kW o más no llegabas: he incluido los de 50 kW.`; }
     }
+    // Comprobar en REVE que las paradas funcionan; si alguna está entera fuera de servicio, se descarta y se recalcula
+    const descartados = [];
+    for (let k = 0; k < 4 && plan.ok && plan.paradas.length && window.paradasAveriadas; k++){
+      out.innerHTML = '<div class="muted" style="margin-top:10px">Comprobando que las paradas funcionan…</div>';
+      const malas = await window.paradasAveriadas(plan.paradas);
+      if (!malas.length) break;
+      malas.forEach(c => descartados.push(c));
+      enRuta = enRuta.filter(e => !descartados.includes(e.c));
+      plan = planificar(totalKm, enRuta, coche, rutaCfg);
+    }
+    if (descartados.length){
+      aviso = (aviso ? aviso + ' ' : '') + 'Descartado por estar fuera de servicio ahora: ' +
+        descartados.map(c => (c.n || c.o)).join(', ') + '.';
+    }
     pintaRuta(coords, plan, origen, destino, enRuta);
     pintaResultado(plan, totalKm, ruta.duration/60, coche, origen, destino, aviso);
   } catch(e){

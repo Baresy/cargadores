@@ -111,3 +111,16 @@ window.pintaEstadoParadas = async (paradas) => {
     if (r) el.innerHTML = `<span class="tag" style="color:${r.color}"><b>● ${esc(r.txt)}</b></span>`;
   });
 };
+
+// Para el planificador: devuelve los cargadores de la ruta que están enteros fuera de servicio
+const ESTADOS_MALOS = ['OUTOFORDER', 'INOPERATIVE', 'REMOVED', 'PLANNED'];
+window.paradasAveriadas = async (paradas) => {
+  if (!puedeConsultar()) return [];
+  const ids = [...new Set(paradas.flatMap(p => p.c.ev || []))];
+  if (!ids.length) return [];
+  const res = await consultarEstados(ids);
+  return paradas.filter(p => {
+    const sts = (p.c.ev || []).map(id => res[id] && res[id].status).filter(Boolean);
+    return sts.length > 0 && sts.every(st => ESTADOS_MALOS.includes(st));
+  }).map(p => p.c);
+};
