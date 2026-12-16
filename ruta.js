@@ -128,16 +128,59 @@ $('cReset').onclick = () => {
   const base = COCHES_BASE.find(c => c.id === rutaCfg.coche);
   if (base){ Object.assign(cocheActual(), base); guardaRuta(); pintaForm(); }
 };
-// OBD: preparado para cuando la app Android sepa leer la batería
+// ---------- OBD: batería leída del coche ----------
+// El % del OBD (batería real) no coincide con el del cuadro: se calibra con lecturas reales.
+// Primera lectura: OBD 85,49 % ↔ cuadro 91 % (16/12/2026, bZ4X 2026).
+let obdCal = store.get('obdCal', {bz4x: [[85.49, 91]]});
+function obdACuadro(obd){
+  const pts = obdCal[rutaCfg.coche] || [];
+  if (!pts.length) return obd;
+  let v;
+  if (pts.length >= 2){
+    // Recta por mínimos cuadrados con todas las lecturas
+    const n = pts.length, sx = pts.reduce((a,p)=>a+p[0],0), sy = pts.reduce((a,p)=>a+p[1],0);
+    const sxx = pts.reduce((a,p)=>a+p[0]*p[0],0), sxy = pts.reduce((a,p)=>a+p[0]*p[1],0);
+    const den = n*sxx - sx*sx;
+    if (Math.abs(den) > 50){ const m = (n*sxy - sx*sy)/den, b = (sy - m*sx)/n; v = m*obd + b; }
+  }
+  if (v === undefined){ const [o, c] = pts[pts.length-1]; v = obd * c / o; }
+  return Math.max(0, Math.min(100, v));
+}
+document.querySelector('#rBat').closest('.bat').insertAdjacentHTML('afterend',
+  `<div id="rObdInfo" class="muted" style="display:none;margin-top:6px"></div>`);
+let ultimaObd = null;
+function pintaObdInfo(){
+  const box = $('rObdInfo');
+  if (ultimaObd === null){ box.style.display = 'none'; return; }
+  const n = (obdCal[rutaCfg.coche] || []).length;
+  box.style.display = 'block';
+  box.innerHTML = `🔌 OBD ${ultimaObd.toFixed(1)} % → cuadro ≈ <b>${Math.round(obdACuadro(ultimaObd))} %</b>
+    <span class="muted">(${n} calibraci${n===1?'ón':'ones'})</span><br>
+    ¿El cuadro marca otra cosa? <input id="rCalIn" type="number" min="1" max="100" placeholder="% cuadro" style="width:90px;padding:6px;display:inline-block">
+    <button class="small-btn" id="rCalOk">Corregir</button>`;
+  $('rCalOk').onclick = () => {
+    const c = parseFloat($('rCalIn').value);
+    if (!(c > 0 && c <= 100)) return;
+    const pts = obdCal[rutaCfg.coche] = (obdCal[rutaCfg.coche] || []).filter(p => Math.abs(p[0] - ultimaObd) > 3);
+    pts.push([ultimaObd, c]);
+    store.set('obdCal', obdCal);
+    rutaCfg.bateria = Math.round(c); guardaRuta(); pintaForm(); pintaObdInfo();
+  };
+}
+window.onBateriaObd = (soc, err) => {
+  $('rObd').disabled = false; $('rObd').textContent = '🔌 OBD';
+  if (err || soc === null){ alert(err || 'No se pudo leer la batería'); return; }
+  ultimaObd = soc;
+  rutaCfg.bateria = Math.round(obdACuadro(soc)); guardaRuta(); pintaForm(); pintaObdInfo();
+};
 $('rObd').onclick = () => {
-  if (window.Android && window.Android.bateriaObd){
-    try {
-      const v = Math.round(+window.Android.bateriaObd());
-      if (v > 0 && v <= 100){ rutaCfg.bateria = v; guardaRuta(); pintaForm(); return; }
-    } catch(e){}
-    alert('No se pudo leer la batería del OBD.');
+  if (window.Android && window.Android.leerBateria){
+    $('rObd').disabled = true; $('rObd').textContent = '⏳ Leyendo…';
+    window.Android.leerBateria();
+  } else if (NATIVE){
+    alert('Actualiza la app para leer el OBD: ⚙️ → Descargar APK.');
   } else {
-    alert('La lectura por OBD llegará en una próxima versión de la app. De momento, mete el % a mano.');
+    alert('La lectura por OBD solo funciona en la app Android.');
   }
 };
 btnRuta.onclick = () => { pintaForm(); show('ruta'); };

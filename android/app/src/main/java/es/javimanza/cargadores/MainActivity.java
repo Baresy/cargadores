@@ -34,6 +34,8 @@ public class MainActivity extends Activity {
     private static final String URL_APP = "https://baresy.github.io/cargadores/";
     private static final String HOST_APP = "baresy.github.io";
     private static final int PERMISO_UBICACION = 1;
+    private static final int PERMISO_BLUETOOTH = 2;
+    private boolean obdPendiente = false;
 
     private WebView web;
     private GeolocationPermissions.Callback geoCallback;
@@ -87,8 +89,39 @@ public class MainActivity extends Activity {
         else web.loadUrl(URL_APP);
     }
 
+    /** Lee la batería por OBD y devuelve el resultado a la web: window.onBateriaObd(soc, error) */
+    private void leerObd() {
+        List<String> faltan = new ArrayList<>();
+        for (String p : ObdBle.permisosNecesarios())
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) faltan.add(p);
+        if (!faltan.isEmpty()) {
+            obdPendiente = true;
+            requestPermissions(faltan.toArray(new String[0]), PERMISO_BLUETOOTH);
+            return;
+        }
+        new ObdBle(this).leer(new ObdBle.Resultado() {
+            @Override public void ok(double soc) { aWeb(String.valueOf(soc), null); }
+            @Override public void error(String m) { aWeb("null", m); }
+        });
+    }
+
+    private void aWeb(String valor, String error) {
+        String err = error == null ? "null" : JSONObject.quote(error);
+        runOnUiThread(() -> web.evaluateJavascript(
+                "window.onBateriaObd && window.onBateriaObd(" + valor + "," + err + ")", null));
+    }
+
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == PERMISO_BLUETOOTH) {
+            boolean ok = results.length > 0;
+            for (int r : results) ok &= r == PackageManager.PERMISSION_GRANTED;
+            if (obdPendiente) {
+                obdPendiente = false;
+                if (ok) leerObd(); else aWeb("null", "Sin permiso de Bluetooth no puedo leer el OBD");
+            }
+            return;
+        }
         if (code == PERMISO_UBICACION && geoCallback != null) {
             boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
             geoCallback.invoke(geoOrigin, ok, false);
@@ -173,6 +206,12 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) { }
             return arr.toString();
+        }
+
+        /** Empieza a leer la batería por OBD; la respuesta llega a window.onBateriaObd */
+        @JavascriptInterface
+        public void leerBateria() {
+            runOnUiThread(MainActivity.this::leerObd);
         }
 
         @JavascriptInterface

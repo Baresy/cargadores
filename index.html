@@ -385,6 +385,11 @@ fetch('chargers.json', {cache:'no-cache'})
   .catch(() => message('<b>Aún no hay datos</b><p class="muted">Falta el archivo <code>chargers.json</code>. En GitHub, entra en <b>Actions → Actualizar cargadores → Run workflow</b> y espera un par de minutos.</p>'));
 
 if (!NATIVE && /Android/i.test(navigator.userAgent)) document.getElementById('apkBox').style.display = 'block';
+if (NATIVE && !window.Android.leerBateria){ // APK antigua: avisar de la nueva versión
+  const bx = document.getElementById('apkBox'); bx.style.display = 'block';
+  bx.querySelector('b').textContent = '📲 Hay una versión nueva de la app';
+  bx.querySelector('.muted').textContent = 'Incluye la lectura de batería por OBD. Descárgala e instálala encima.';
+}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 <script src="ruta.js"></script>
