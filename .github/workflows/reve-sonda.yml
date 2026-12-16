@@ -1,0 +1,21 @@
+name: REVE sonda
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Estado de puntos
+        env:
+          KEY: ${{ secrets.REVE_API_KEY }}
+        run: |
+          B=https://www.mapareve.es/api/external/v1
+          for ID in "ES%2AZUN%2AE3318ER02" "ES%2AZUN%2AE3318ER07"; do
+            echo "== curl $ID"; curl -sS -m 60 -w "  -> %{http_code}\n" -H "x-api-key: $KEY" "$B/evses/$ID/status"; echo
+            echo "== evse $ID"; curl -sS -m 60 -w "  -> %{http_code}\n" -H "x-api-key: $KEY" "$B/evses/$ID" | head -c 400; echo
+          done
+          echo "== UA Android"; curl -sS -m 60 -w "  -> %{http_code}\n" -A "Dalvik/2.1.0 (Linux; U; Android 14)" -H "x-api-key: $KEY" "$B/evses/ES%2AZUN%2AE3318ER01/status"; echo
+          echo "== Cabecera X-Api-Key"; curl -sS -m 60 -w "  -> %{http_code}\n" -H "X-Api-Key: $KEY" "$B/evses/ES%2AZUN%2AE3318ER03/status"; echo
+          echo "== Otro operador (Atlante Santander)"; curl -sS -m 60 -w "  -> %{http_code}\n" -H "x-api-key: $KEY" "$B/evses/ES%2AATE%2AE20089%2A1/status"; echo
