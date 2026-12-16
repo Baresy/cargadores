@@ -17,7 +17,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 BASE = 'https://www.mapareve.es/api/external/v1'
-KEY = os.environ.get('REVE_API_KEY', '')
+KEY = os.environ.get('REVE_API_KEY', '').strip()
 AHORA = datetime.now(timezone.utc)
 
 
