@@ -105,6 +105,47 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Una consulta de estado a REVE. Devuelve {status, upd} o {error, msg}. */
+    private JSONObject consultaEstado(String id, String clave) {
+        JSONObject r = new JSONObject();
+        java.net.HttpURLConnection c = null;
+        try {
+            String enc = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("*", "%2A");
+            c = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://www.mapareve.es/api/external/v1/evses/" + enc + "/status").openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("x-api-key", clave);   // REVE exige el nombre en minúsculas
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("User-Agent", "curl/8.5.0");
+            int code = c.getResponseCode();
+            java.io.InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+            String body = "";
+            if (in != null) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096]; int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                body = bo.toString("UTF-8");
+            }
+            if (code == 200) {
+                try {
+                    JSONObject j = new JSONObject(body);
+                    r.put("status", j.optString("status"));
+                    r.put("upd", j.optString("last_status_updated"));
+                } catch (Exception e) {
+                    r.put("error", 200).put("msg", "respuesta no JSON: " + body.substring(0, Math.min(120, body.length())));
+                }
+            } else {
+                r.put("error", code).put("msg", body.substring(0, Math.min(160, body.length())));
+            }
+        } catch (Exception e) {
+            try { r.put("error", 0).put("msg", e.getClass().getSimpleName() + ": " + e.getMessage()); } catch (Exception ignored) { }
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return r;
+    }
+
     private void aWeb(String valor, String error) {
         String err = error == null ? "null" : JSONObject.quote(error);
         runOnUiThread(() -> web.evaluateJavascript(
@@ -219,36 +260,20 @@ public class MainActivity extends Activity {
                 JSONObject out = new JSONObject();
                 try {
                     JSONArray ids = new JSONArray(idsJson);
-                    for (int i = 0; i < ids.length() && i < 12; i++) {
-                        String id = ids.getString(i);
-                        JSONObject r = new JSONObject();
-                        try {
-                            String enc = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("*", "%2A");
-                            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                                    new java.net.URL("https://www.mapareve.es/api/external/v1/evses/" + enc + "/status").openConnection();
-                            c.setConnectTimeout(10000);
-                            c.setReadTimeout(15000);
-                            c.setRequestProperty("x-api-key", clave.trim());
-                            c.setRequestProperty("Accept", "application/json");
-                            c.setRequestProperty("User-Agent", "curl/8.5.0");
-                            int code = c.getResponseCode();
-                            if (code == 200) {
-                                java.io.InputStream in = c.getInputStream();
-                                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                                byte[] buf = new byte[4096]; int n;
-                                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-                                JSONObject j = new JSONObject(bo.toString("UTF-8"));
-                                r.put("status", j.optString("status"));
-                                r.put("upd", j.optString("last_status_updated"));
-                            } else {
-                                r.put("error", code);
-                            }
-                            c.disconnect();
-                        } catch (Exception e) {
-                            r.put("error", 0);
-                        }
-                        out.put(id, r);
+                    int n = Math.min(ids.length(), 12);
+                    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+                    java.util.List<java.util.concurrent.Future<JSONObject>> fs = new java.util.ArrayList<>();
+                    for (int i = 0; i < n; i++) {
+                        final String id = ids.getString(i);
+                        fs.add(pool.submit(() -> consultaEstado(id, clave.trim())));
                     }
+                    for (int i = 0; i < n; i++) {
+                        JSONObject r;
+                        try { r = fs.get(i).get(25, java.util.concurrent.TimeUnit.SECONDS); }
+                        catch (Exception e) { r = new JSONObject().put("error", 0).put("msg", "tiempo agotado"); }
+                        out.put(ids.getString(i), r);
+                    }
+                    pool.shutdownNow();
                 } catch (Exception ignored) { }
                 final String js = "window.onEstadoReve && window.onEstadoReve(" + JSONObject.quote(reqId) + "," + out + ")";
                 runOnUiThread(() -> web.evaluateJavascript(js, null));

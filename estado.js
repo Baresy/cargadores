@@ -65,6 +65,8 @@ function resumen(ids, res){
   if (!sts.length){
     if (errores.includes(401) || errores.includes(403)) return {color:'#ef4444', txt:'Clave de REVE no válida'};
     if (errores.includes(429)) return {color:'#64748b', txt:'Límite de consultas: prueba en unos minutos'};
+    const e = ids.map(id => res[id]).find(x => x && x.error !== undefined);
+    if (e) return {color:'#64748b', txt:`Error REVE ${e.error || ''}: ${(e.msg || '').slice(0, 90)}`};
     return null;
   }
   const libres = sts.filter(s => s === 'AVAILABLE').length;
