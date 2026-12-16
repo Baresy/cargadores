@@ -208,6 +208,53 @@ public class MainActivity extends Activity {
             return arr.toString();
         }
 
+        /**
+         * Consulta en REVE el estado de varios puntos de recarga (libre, cargando, averiado…).
+         * Se hace desde aquí porque la API de REVE no admite llamadas desde páginas web.
+         * Respuesta: window.onEstadoReve(reqId, {evse_id: {status, upd} | {error}})
+         */
+        @JavascriptInterface
+        public void estadoReve(String idsJson, String clave, String reqId) {
+            new Thread(() -> {
+                JSONObject out = new JSONObject();
+                try {
+                    JSONArray ids = new JSONArray(idsJson);
+                    for (int i = 0; i < ids.length() && i < 12; i++) {
+                        String id = ids.getString(i);
+                        JSONObject r = new JSONObject();
+                        try {
+                            String enc = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20").replace("*", "%2A");
+                            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                                    new java.net.URL("https://www.mapareve.es/api/external/v1/evses/" + enc + "/status").openConnection();
+                            c.setConnectTimeout(10000);
+                            c.setReadTimeout(15000);
+                            c.setRequestProperty("x-api-key", clave.trim());
+                            c.setRequestProperty("Accept", "application/json");
+                            c.setRequestProperty("User-Agent", "curl/8.5.0");
+                            int code = c.getResponseCode();
+                            if (code == 200) {
+                                java.io.InputStream in = c.getInputStream();
+                                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                                byte[] buf = new byte[4096]; int n;
+                                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                                JSONObject j = new JSONObject(bo.toString("UTF-8"));
+                                r.put("status", j.optString("status"));
+                                r.put("upd", j.optString("last_status_updated"));
+                            } else {
+                                r.put("error", code);
+                            }
+                            c.disconnect();
+                        } catch (Exception e) {
+                            r.put("error", 0);
+                        }
+                        out.put(id, r);
+                    }
+                } catch (Exception ignored) { }
+                final String js = "window.onEstadoReve && window.onEstadoReve(" + JSONObject.quote(reqId) + "," + out + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }).start();
+        }
+
         /** Empieza a leer la batería por OBD; la respuesta llega a window.onBateriaObd */
         @JavascriptInterface
         public void leerBateria() {

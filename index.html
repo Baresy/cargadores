@@ -113,6 +113,11 @@
   <input id="opFilter" placeholder="Buscar operador…" style="margin-top:8px">
   <div id="opsList"></div>
 
+  <h3>Disponibilidad en tiempo real (REVE)</h3>
+  <div class="muted">Pega aquí la clave de la API de REVE (la del correo de Red Eléctrica). Se guarda solo en este móvil.</div>
+  <input id="reveKey" type="password" placeholder="Clave API de REVE" autocomplete="off" style="margin-top:6px">
+  <div class="muted" id="reveKeyInfo" style="margin-top:4px"></div>
+
   <h3>Datos</h3>
   <div class="muted" id="dataInfo"></div>
   <div class="legend"><span><i style="background:var(--p50)"></i>50–99 kW</span><span><i style="background:var(--p100)"></i>100–149 kW</span><span><i style="background:var(--p150)"></i>150+ kW</span></div>
@@ -236,15 +241,16 @@ function openCharger(c){
   const cons = Object.entries(c.con||{}).map(([k,v]) => `<span class="tag">${esc(CON[k]||k)}${v?' · '+v+' kW':''}</span>`).join('');
   const dist = myPos ? ` · a ${km(myPos,[c.lat,c.lon]).toFixed(1)} km` : '';
   // Estado: el JSON aún no trae disponibilidad; preparado para cuando la tenga (c.st)
-  const st = {available:['#22c55e','Libre'], occupied:['#f59e0b','Ocupado'], outoforder:['#ef4444','Fuera de servicio']}[c.st] || ['#64748b','Disponibilidad: sin datos'];
+  const st = c.ev && c.ev.length ? ['#64748b', 'Disponibilidad: —'] : ['#64748b', 'Disponibilidad: sin datos (solo DGT)'];
   document.getElementById('sheetBody').innerHTML = `
     <h2>${esFav(c.o) ? '⭐ ' : ''}${esc(c.n || c.o)}</h2>
     <div class="muted">${esc(c.o)}${dist}</div>
     <div class="row" style="align-items:center">
       <span class="kw" style="color:${colorKw(c.kw)}">${c.kw} kW</span>
       ${c.pts ? `<span class="tag">${c.pts} puntos</span>` : ''}
-      <span class="status"><span class="dot" style="background:${st[0]}"></span>${st[1]}</span>
+      <span class="status" id="stLive"><span class="dot" style="background:${st[0]}"></span>${st[1]}</span>
     </div>
+    <div class="row" id="stPuntos" style="margin-top:0"></div>
     ${cons ? `<div class="row">${cons}</div>` : ''}
     ${c.dir ? `<div class="muted">${esc(c.dir)}</div>` : ''}
     <div class="actions">
@@ -260,6 +266,7 @@ function openCharger(c){
     </div>`;
   document.getElementById('chgApp').onclick = () => { openCfg(c.o); };
   document.getElementById('favBtn').onclick = () => { toggleFav(c.o); openCharger(c); };
+  if (window.pintaEstado) window.pintaEstado(c);
   if (NATIVE && a && a.pkg){
     document.getElementById('openApp').onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
   }
@@ -385,13 +392,14 @@ fetch('chargers.json', {cache:'no-cache'})
   .catch(() => message('<b>Aún no hay datos</b><p class="muted">Falta el archivo <code>chargers.json</code>. En GitHub, entra en <b>Actions → Actualizar cargadores → Run workflow</b> y espera un par de minutos.</p>'));
 
 if (!NATIVE && /Android/i.test(navigator.userAgent)) document.getElementById('apkBox').style.display = 'block';
-if (NATIVE && !window.Android.leerBateria){ // APK antigua: avisar de la nueva versión
+if (NATIVE && (!window.Android.leerBateria || !window.Android.estadoReve)){ // APK antigua: avisar de la nueva versión
   const bx = document.getElementById('apkBox'); bx.style.display = 'block';
   bx.querySelector('b').textContent = '📲 Hay una versión nueva de la app';
-  bx.querySelector('.muted').textContent = 'Incluye la lectura de batería por OBD. Descárgala e instálala encima.';
+  bx.querySelector('.muted').textContent = 'Incluye la batería por OBD y la disponibilidad en tiempo real. Descárgala e instálala encima.';
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
+<script src="estado.js"></script>
 <script src="ruta.js"></script>
 </body>
 </html>

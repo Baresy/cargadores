@@ -1,6 +1,6 @@
 // Service worker sencillo: la app abre sin cobertura con los últimos datos descargados.
-const CACHE = 'cargadores-v3';
-const BASE = ['./', 'index.html', 'manifest.json', 'icon.svg', 'ruta.js', 'lib/leaflet.js', 'lib/leaflet.css', 'lib/leaflet.markercluster.js', 'lib/MarkerCluster.css', 'lib/MarkerCluster.Default.css'];
+const CACHE = 'cargadores-v4';
+const BASE = ['./', 'index.html', 'manifest.json', 'icon.svg', 'ruta.js', 'estado.js', 'lib/leaflet.js', 'lib/leaflet.css', 'lib/leaflet.markercluster.js', 'lib/MarkerCluster.css', 'lib/MarkerCluster.Default.css'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting()));

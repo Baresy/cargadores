@@ -426,6 +426,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
         <span class="tag">Llegas con ${Math.round(p.socLlegada)} %</span>
         <span class="tag">Cargar a ${Math.round(p.socSalida)} %</span>
         <span class="tag">≈ ${Math.round(p.minutos)} min</span>
+        <span data-estado-parada="${i}"></span>
       </div>
       <div class="two">
         <a class="act main" data-app="${i}" href="${esc(appLink(a))}" style="padding:10px">Abrir ${esc(a ? a.nombre : 'app')}</a>
@@ -437,6 +438,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
     <div class="muted" style="margin-top:8px">Cálculo para ${esc(coche.nombre)}: ${coche.kwh} kWh útiles, ${coche.consumo} kWh/100 km. Tiempos de carga aproximados.</div>`;
   out.innerHTML = html;
   out.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => openCharger(plan.paradas[+b.dataset.ver].c));
+  if (window.pintaEstadoParadas) window.pintaEstadoParadas(plan.paradas);
   out.querySelectorAll('[data-app]').forEach(b => {
     const a = appFor(plan.paradas[+b.dataset.app].c.o);
     if (NATIVE && a && a.pkg) b.onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
