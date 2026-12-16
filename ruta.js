@@ -167,23 +167,32 @@ function pintaObdInfo(){
     rutaCfg.bateria = Math.round(c); guardaRuta(); pintaForm(); pintaObdInfo();
   };
 }
+let obdSilencioso = false;
 window.onBateriaObd = (soc, err) => {
   $('rObd').disabled = false; $('rObd').textContent = '🔌 OBD';
-  if (err || soc === null){ alert(err || 'No se pudo leer la batería'); return; }
+  if (err || soc === null){
+    if (obdSilencioso){ // lectura automática: no molestar, solo indicarlo
+      const box = $('rObdInfo'); box.style.display = 'block';
+      box.textContent = '🔌 OBD no disponible ahora: uso el último valor (' + rutaCfg.bateria + ' %).';
+    } else alert(err || 'No se pudo leer la batería');
+    obdSilencioso = false; return;
+  }
+  obdSilencioso = false;
   ultimaObd = soc;
   rutaCfg.bateria = Math.round(obdACuadro(soc)); guardaRuta(); pintaForm(); pintaObdInfo();
 };
+function leerObd(silencioso){
+  if (!(window.Android && window.Android.leerBateria) || $('rObd').disabled) return false;
+  obdSilencioso = silencioso;
+  $('rObd').disabled = true; $('rObd').textContent = '⏳ Leyendo…';
+  window.Android.leerBateria();
+  return true;
+}
 $('rObd').onclick = () => {
-  if (window.Android && window.Android.leerBateria){
-    $('rObd').disabled = true; $('rObd').textContent = '⏳ Leyendo…';
-    window.Android.leerBateria();
-  } else if (NATIVE){
-    alert('Actualiza la app para leer el OBD: ⚙️ → Descargar APK.');
-  } else {
-    alert('La lectura por OBD solo funciona en la app Android.');
-  }
+  if (window.Android && window.Android.leerBateria){ leerObd(false); return; }
+  alert(NATIVE ? 'Actualiza la app para leer el OBD: ⚙️ → Descargar APK.' : 'La lectura por OBD solo funciona en la app Android.');
 };
-btnRuta.onclick = () => { pintaForm(); show('ruta'); };
+btnRuta.onclick = () => { pintaForm(); show('ruta'); leerObd(true); }; // lee la batería sola al abrir
 
 // ---------- Buscador de direcciones (Nominatim) ----------
 const lugares = {origen:null, destino:null};
