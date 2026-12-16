@@ -38,8 +38,14 @@ jobs:
           forma(d)
           PY
           }
-          pedir "/cpos?limit=2"
-          pedir "/locations?limit=2"
-          pedir "/locations?limit=2&only_dynamic_info=true"
-          pedir "/evses/operational_status?limit=3"
-          pedir "/connectors/tariffs?limit=2"
+          cuenta() {
+            echo "=================== $1"
+            curl -sS -m 300 -D h.txt -o r.json -H "x-api-key: $KEY" "$B$1"
+            head -n 1 h.txt; grep -i "^link" h.txt | sed 's/.*rel="next", //' || true
+            python3 -c "import json;d=json.load(open('r.json'));print('items:',len(d) if isinstance(d,list) else d)" 2>/dev/null || head -c 300 r.json
+            echo "bytes: $(wc -c < r.json)"
+          }
+          cuenta "/locations?limit=1000"
+          cuenta "/evses/operational_status?limit=5000"
+          pedir "/evses/9d7378a6-8ce1-481b-86e4-279aa99f9fe9/status"
+          pedir "/evses/ES*ESX*ESN2312120134*1/status"
