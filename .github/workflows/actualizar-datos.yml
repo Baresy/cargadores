@@ -3,6 +3,7 @@ name: Actualizar cargadores
 on:
   schedule:
     - cron: '17 3 * * *'   # todas las noches (hora UTC)
+    - cron: '47 14 * * *'  # y a media tarde, para recoger cambios de REVE
   workflow_dispatch:        # botón "Run workflow" para lanzarlo a mano
 
 permissions:
@@ -25,13 +26,23 @@ jobs:
           ls -lh electrolineras.xml
           head -c 1500 electrolineras.xml; echo
 
-      - name: Convertir a JSON (50 kW o más)
-        run: python3 tools/convert.py electrolineras.xml chargers.json 50
+      - name: Convertir DGT a JSON (50 kW o más)
+        run: python3 tools/convert.py electrolineras.xml dgt.json 50
+
+      - name: Descargar REVE (Red Eléctrica)
+        env:
+          REVE_API_KEY: ${{ secrets.REVE_API_KEY }}
+        run: |
+          mkdir -p data
+          if [ -n "$REVE_API_KEY" ]; then python3 tools/reve_sync.py data/reve.json; else echo "Sin clave de REVE: solo DGT"; fi
+
+      - name: Juntar REVE + DGT
+        run: python3 tools/build.py data/reve.json dgt.json chargers.json 50
 
       - name: Guardar cambios
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add chargers.json
+          git add chargers.json data/reve.json 2>/dev/null || git add chargers.json
           git diff --cached --quiet || git commit -m "Actualizar cargadores $(date -u +%F)"
           git push
