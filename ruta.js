@@ -269,6 +269,8 @@ function planificar(totalKm, enRuta, coche, cfg){
   const reserva = cfg.reservaParada;
   const potencia = (e, socSalida) => Math.min(e.c.kw * 0.85, coche.dcMedia) * (socSalida > 80 ? 0.7 : 1);
   const llegoDirecto = cfg.bateria - totalKm * k;
+  // No tiene sentido parar a cargar en el propio destino: se ignoran los cargadores de los últimos 10 km
+  enRuta = enRuta.filter(e => totalKm - e.kmRuta > 10);
   if (llegoDirecto >= cfg.llegada) return {ok:true, paradas:[], llegada: llegoDirecto};
 
   const n = enRuta.length;
