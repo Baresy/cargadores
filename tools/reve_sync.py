@@ -9,6 +9,7 @@ Uso: REVE_API_KEY=... python tools/reve_sync.py data/reve.json
 """
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -30,26 +31,26 @@ class Limite(Exception):
 
 
 def pedir(ruta, params):
+    """Petición con curl (el cortafuegos de REVE rechaza el cliente HTTP de Python)."""
     url = BASE + ruta + '?' + urllib.parse.urlencode(params)
     for intento in range(6):
-        req = urllib.request.Request(url, headers={'x-api-key': KEY, 'Accept': 'application/json',
-                                                   'User-Agent': 'curl/8.5.0'})
-        try:
-            with urllib.request.urlopen(req, timeout=180) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                if intento >= 2:
-                    raise Limite()
-                print(f'  429 (límite de uso), espero 65 s…', flush=True)
-                time.sleep(65)
-            elif e.code >= 500:
-                time.sleep(10)
-            else:
-                raise
-        except Exception as e:  # cortes de red
-            print('  error de red:', e, flush=True)
+        r = subprocess.run(['curl', '-sS', '-m', '180', '-o', '/tmp/reve_resp.json', '-w', '%{http_code}',
+                            '-H', 'x-api-key: ' + KEY, '-H', 'Accept: application/json', url],
+                           capture_output=True, text=True)
+        code = int(r.stdout.strip() or 0)
+        if code == 200:
+            with open('/tmp/reve_resp.json', encoding='utf-8') as f:
+                return json.load(f)
+        if code == 429:
+            if intento >= 2:
+                raise Limite()
+            print('  429 (límite de uso), espero 65 s…', flush=True)
+            time.sleep(65)
+        elif code == 0 or code >= 500:
+            print(f'  fallo {code} {r.stderr.strip()[:120]}, reintento…', flush=True)
             time.sleep(10)
+        else:
+            raise RuntimeError(f'HTTP {code}: ' + open('/tmp/reve_resp.json', encoding='utf-8', errors='replace').read()[:200])
     raise Limite()
 
 
