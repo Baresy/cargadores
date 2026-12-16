@@ -1,0 +1,45 @@
+name: REVE sonda
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probar API de REVE
+        env:
+          KEY: ${{ secrets.REVE_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "FALTA EL SECRETO REVE_API_KEY"; exit 1; fi
+          B=https://www.mapareve.es/api/external/v1
+          pedir() {
+            echo "=================== $1"
+            curl -sS -m 120 -D h.txt -o r.json -H "x-api-key: $KEY" -H "Accept: application/json" "$B$1"
+            head -n 1 h.txt; grep -iE "^(x-|link|content-type|ratelimit|retry)" h.txt || true
+            echo "bytes: $(wc -c < r.json)"
+            python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open('r.json'))
+          except Exception as e:
+              print('NO JSON:', open('r.json').read()[:600]); raise SystemExit
+          def forma(x, n=0):
+              p = '  ' * n
+              if isinstance(x, dict):
+                  for k, v in list(x.items())[:40]:
+                      if isinstance(v, (dict, list)):
+                          print(f'{p}{k}: {type(v).__name__}' + (f'[{len(v)}]' if isinstance(v, list) else ''))
+                          forma(v, n + 1)
+                      else:
+                          print(f'{p}{k} = {str(v)[:80]}')
+              elif isinstance(x, list) and x:
+                  forma(x[0], n)
+          forma(d)
+          PY
+          }
+          pedir "/cpos?limit=2"
+          pedir "/locations?limit=2"
+          pedir "/locations?limit=2&only_dynamic_info=true"
+          pedir "/evses/operational_status?limit=3"
+          pedir "/connectors/tariffs?limit=2"
