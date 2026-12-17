@@ -13,7 +13,8 @@ const COCHES_BASE = [
   {id:'deepal', nombre:'Deepal S05',         kwh:67, consumo:18,   dcMax:200, dcMedia:105},
 ];
 let coches   = store.get('coches', COCHES_BASE);
-let rutaCfg  = Object.assign({coche:'bz4x', bateria:80, llegada:15, reservaParada:15, cargarHasta:80, minKw:100, pasillo:3, prefFav:15},
+let rutaCfg  = Object.assign({coche:'bz4x', bateria:80, llegada:15, reservaParada:15, cargarHasta:80, minKw:100, pasillo:3, prefFav:15,
+                              vuelta:'no', pctVuelta:{garaje:15, tanatorio:15, aviles:50}},
                               store.get('rutaCfg', {}));
 if (!store.get('rutaV2', false)){ rutaCfg.reservaParada = 15; store.set('rutaV2', true); }
 const guardaRuta = () => { store.set('coches', coches); store.set('rutaCfg', rutaCfg); };
@@ -35,6 +36,21 @@ const rutaHTML = `
   <div class="geo">
     <input id="rDestino" placeholder="Ciudad, dirección o lugar…" autocomplete="off">
     <div class="sug" id="sDestino"></div>
+  </div>
+
+  <label>🔁 Vuelta (taxi)</label>
+  <select id="rVuelta">
+    <option value="no">Sin vuelta (solo ida)</option>
+    <option value="garaje">🏠 Volver al garaje</option>
+    <option value="tanatorio">⚡ Volver a cargar al Tanatorio de Avilés (Eranovum)</option>
+    <option value="aviles">🚕 Volver a Avilés a seguir trabajando</option>
+  </select>
+  <div id="rVueltaOpts" style="display:none;margin-top:6px">
+    <div class="two">
+      <div><label id="rPctVueltaLbl">Llegar con</label><select id="rPctVuelta"></select></div>
+      <div id="rGarajeBox"><label>Mi garaje</label><button class="small-btn" id="rGarajeAqui" style="width:100%;margin-top:0;padding:10px">📍 Estoy aquí: guardar</button></div>
+    </div>
+    <div class="muted" id="rVueltaTxt" style="margin-top:4px"></div>
   </div>
 
   <label>Coche</label>
@@ -101,6 +117,39 @@ document.getElementById('btnLoc').before(btnRuta);
 document.querySelector('[data-close2="ruta"]').onclick = hide;
 
 const $ = id => document.getElementById(id);
+
+// ---------- Vuelta del taxi: lugares fijos ----------
+// El garaje lo guarda el usuario en su móvil (no se publica en la web).
+const TANATORIO_ID = '1232f43f-c9ba-439f-bc1d-a01e128cb167';
+let lugaresFijos = Object.assign({
+  garaje: null,
+  tanatorio: {lat: 43.563528, lon: -5.940508, nombre: 'Tanatorio de Avilés (Eranovum)'},
+  aviles: {lat: 43.5560, lon: -5.9240, nombre: 'Avilés'},
+}, store.get('lugaresFijos', {}));
+const guardaLugares = () => store.set('lugaresFijos', lugaresFijos);
+function puntoVuelta(){
+  if (rutaCfg.vuelta === 'tanatorio' && DATA){
+    const c = DATA.cargadores.find(x => x.id === TANATORIO_ID);
+    if (c) return {lat: c.lat, lon: c.lon, nombre: 'Tanatorio de Avilés (Eranovum)', cargador: c};
+  }
+  return lugaresFijos[rutaCfg.vuelta] || null;
+}
+function pintaVuelta(){
+  const v = rutaCfg.vuelta;
+  $('rVuelta').value = v;
+  $('rVueltaOpts').style.display = v === 'no' ? 'none' : 'block';
+  if (v === 'no') return;
+  const pct = rutaCfg.pctVuelta[v];
+  $('rPctVuelta').innerHTML = [10,15,20,25,30,40,50,60,70,80].map(x => `<option value="${x}"${x===pct?' selected':''}>${x} %</option>`).join('');
+  $('rPctVueltaLbl').textContent = v === 'aviles' ? 'Llegar a Avilés con' : v === 'garaje' ? 'Llegar al garaje con' : 'Llegar al tanatorio con';
+  $('rGarajeBox').style.display = v === 'garaje' ? 'block' : 'none';
+  const p = puntoVuelta();
+  $('rVueltaTxt').textContent = v === 'garaje' && !p
+    ? '⚠️ Aún no has guardado tu garaje: cuando estés en él, pulsa "Estoy aquí: guardar".'
+    : v === 'garaje' ? '🏠 Garaje guardado. Si cambia, pulsa "Estoy aquí: guardar" estando en él.'
+    : v === 'tanatorio' ? '⚡ Eranovum con descuento taxi. Al llegar, el planificador no cuenta lo que cargues allí.'
+    : '🚕 Para volver a la parada con batería de sobra.';
+}
 function pintaForm(){
   $('rCoche').innerHTML = coches.map(c => `<option value="${esc(c.id)}"${c.id===rutaCfg.coche?' selected':''}>${esc(c.nombre)}</option>`).join('');
   const pct = (sel, vals, v) => { $(sel).innerHTML = vals.map(x => `<option value="${x}"${x===v?' selected':''}>${x} %</option>`).join(''); };
@@ -115,9 +164,21 @@ function pintaForm(){
   $('rMinKw').value = String(rutaCfg.minKw);
   $('rPasillo').value = String(rutaCfg.pasillo);
   $('rBat').value = rutaCfg.bateria; $('rBatTxt').textContent = rutaCfg.bateria + ' %';
+  pintaVuelta();
   const c = cocheActual();
   $('cKwh').value = c.kwh; $('cCons').value = c.consumo; $('cDcMax').value = c.dcMax; $('cDcMed').value = c.dcMedia;
 }
+$('rVuelta').onchange = () => { rutaCfg.vuelta = $('rVuelta').value; guardaRuta(); pintaVuelta(); };
+$('rPctVuelta').onchange = () => { rutaCfg.pctVuelta[rutaCfg.vuelta] = +$('rPctVuelta').value; guardaRuta(); };
+$('rGarajeAqui').onclick = () => {
+  if (!navigator.geolocation) return alert('Sin GPS');
+  $('rGarajeAqui').textContent = '⏳ Buscando…';
+  navigator.geolocation.getCurrentPosition(p => {
+    lugaresFijos.garaje = {lat: p.coords.latitude, lon: p.coords.longitude, nombre: 'Garaje'};
+    guardaLugares(); $('rGarajeAqui').textContent = '📍 Estoy aquí: guardar'; pintaVuelta();
+  }, () => { $('rGarajeAqui').textContent = '📍 Estoy aquí: guardar'; alert('No se pudo obtener tu ubicación'); },
+  {enableHighAccuracy: true, timeout: 15000});
+};
 $('rBat').oninput = () => { rutaCfg.bateria = +$('rBat').value; $('rBatTxt').textContent = rutaCfg.bateria + ' %'; guardaRuta(); };
 $('rCoche').onchange = () => { rutaCfg.coche = $('rCoche').value; guardaRuta(); pintaForm(); };
 [['rLlegada','llegada'],['rReserva','reservaParada'],['rPref','prefFav'],['rHasta','cargarHasta'],['rMinKw','minKw'],['rPasillo','pasillo']].forEach(([id,k]) =>
@@ -328,6 +389,19 @@ function planificar(totalKm, enRuta, coche, cfg){
   return {ok:true, paradas, llegada: fin.llegada};
 }
 
+// Una ruta por carretera entre dos puntos (OSRM), con los km acumulados ajustados a la distancia real
+async function tramoOSRM(a, b){
+  const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+  const r = await fetch(url).then(x => x.json());
+  if (!r.routes || !r.routes.length) throw new Error('No se encontró ruta');
+  const ruta = r.routes[0], coords = ruta.geometry.coordinates, cumKm = [0];
+  for (let i = 1; i < coords.length; i++)
+    cumKm.push(cumKm[i-1] + km([coords[i-1][1], coords[i-1][0]], [coords[i][1], coords[i][0]]));
+  const kmR = ruta.distance / 1000, f = kmR / (cumKm[cumKm.length-1] || 1);
+  for (let i = 0; i < cumKm.length; i++) cumKm[i] *= f;
+  return {coords, cumKm, km: kmR, min: ruta.duration / 60};
+}
+
 let capaRuta = null;
 const fmtH = min => { const h = Math.floor(min/60), m = Math.round(min%60); return h ? `${h} h ${m} min` : `${m} min`; };
 
@@ -340,24 +414,33 @@ $('rCalcular').onclick = async () => {
     if (!origen) throw new Error('Elige el origen de la lista de sugerencias');
     const destino = lugares.destino;
     if (!destino) throw new Error('Escribe el destino y elígelo de la lista');
-    const url = `https://router.project-osrm.org/route/v1/driving/${origen.lon},${origen.lat};${destino.lon},${destino.lat}?overview=full&geometries=geojson`;
-    const r = await fetch(url).then(x => x.json());
-    if (!r.routes || !r.routes.length) throw new Error('No se encontró ruta');
-    const ruta = r.routes[0], coords = ruta.geometry.coordinates;
-    const cumKm = [0];
-    for (let i = 1; i < coords.length; i++)
-      cumKm.push(cumKm[i-1] + km([coords[i-1][1], coords[i-1][0]], [coords[i][1], coords[i][0]]));
-    // Ajuste a la distancia real de carretera
-    const totalKm = ruta.distance / 1000, f = totalKm / cumKm[cumKm.length-1];
-    for (let i = 0; i < cumKm.length; i++) cumKm[i] *= f;
+    const vuelta = rutaCfg.vuelta !== 'no' ? puntoVuelta() : null;
+    if (rutaCfg.vuelta === 'garaje' && !vuelta) throw new Error('Guarda primero tu garaje (pulsa "Estoy aquí: guardar" estando en él).');
+    const ida = await tramoOSRM(origen, destino);
+    const tramos = [ida];
+    if (vuelta) tramos.push(await tramoOSRM(destino, vuelta));
+    const coords = tramos.flatMap((t, i) => i ? t.coords.slice(1) : t.coords);
+    const kmIda = ida.km, totalKm = tramos.reduce((a, t) => a + t.km, 0);
+    const minutos = tramos.reduce((a, t) => a + t.min, 0);
+    // Cargadores de cada tramo por separado (si la vuelta es por la misma carretera, cuentan en los dos sentidos)
+    const enRutaPara = kw => {
+      let off = 0, lista = [];
+      tramos.forEach(t => {
+        cargadoresEnRuta(t.coords, t.cumKm, kw, rutaCfg.pasillo).forEach(e => lista.push({...e, kmRuta: e.kmRuta + off}));
+        off += t.km;
+      });
+      return lista.sort((x, y) => x.kmRuta - y.kmRuta);
+    };
+    const cfgPlan = vuelta ? {...rutaCfg, llegada: rutaCfg.pctVuelta[rutaCfg.vuelta]} : rutaCfg;
+    const destinoFinal = vuelta || destino;
 
     const coche = cocheActual();
-    let enRuta = cargadoresEnRuta(coords, cumKm, rutaCfg.minKw, rutaCfg.pasillo);
-    let plan = planificar(totalKm, enRuta, coche, rutaCfg);
+    let enRuta = enRutaPara(rutaCfg.minKw);
+    let plan = planificar(totalKm, enRuta, coche, cfgPlan);
     let aviso = '';
     if (!plan.ok && rutaCfg.minKw > 50){ // segundo intento con cargadores de 50 kW
-      enRuta = cargadoresEnRuta(coords, cumKm, 50, rutaCfg.pasillo);
-      const p2 = planificar(totalKm, enRuta, coche, rutaCfg);
+      enRuta = enRutaPara(50);
+      const p2 = planificar(totalKm, enRuta, coche, cfgPlan);
       if (p2.ok){ plan = p2; aviso = `Con cargadores de ${rutaCfg.minKw} kW o más no llegabas: he incluido los de 50 kW.`; }
     }
     // Comprobar en REVE que las paradas funcionan; si alguna está entera fuera de servicio, se descarta y se recalcula
@@ -368,14 +451,14 @@ $('rCalcular').onclick = async () => {
       if (!malas.length) break;
       malas.forEach(c => descartados.push(c));
       enRuta = enRuta.filter(e => !descartados.includes(e.c));
-      plan = planificar(totalKm, enRuta, coche, rutaCfg);
+      plan = planificar(totalKm, enRuta, coche, cfgPlan);
     }
     if (descartados.length){
       aviso = (aviso ? aviso + ' ' : '') + 'Descartado por estar fuera de servicio ahora: ' +
         descartados.map(c => (c.n || c.o)).join(', ') + '.';
     }
-    pintaRuta(coords, plan, origen, destino, enRuta);
-    pintaResultado(plan, totalKm, ruta.duration/60, coche, origen, destino, aviso);
+    pintaRuta(coords, plan, origen, destinoFinal, enRuta, vuelta ? destino : null);
+    pintaResultado(plan, totalKm, minutos, coche, origen, destinoFinal, aviso, vuelta ? {destino, kmIda, cfg: cfgPlan} : null);
   } catch(e){
     out.innerHTML = `<div class="aviso">${esc(e.message || 'Error al calcular la ruta')}</div>`;
   }
@@ -393,7 +476,7 @@ btnQuitar.style.cssText = 'position:fixed;right:10px;bottom:calc(env(safe-area-i
 btnQuitar.onclick = quitarRuta;
 document.body.appendChild(btnQuitar);
 
-function pintaRuta(coords, plan, origen, destino, enRuta){
+function pintaRuta(coords, plan, origen, destino, enRuta, intermedio){
   if (capaRuta) map.removeLayer(capaRuta);
   capaRuta = L.layerGroup().addTo(map);
   // Mientras hay ruta, solo se ven los cargadores del camino
@@ -405,6 +488,7 @@ function pintaRuta(coords, plan, origen, destino, enRuta){
   const linea = L.polyline(coords.map(([lo,la]) => [la,lo]), {color:'#38bdf8', weight:5, opacity:.85}).addTo(capaRuta);
   L.circleMarker([origen.lat, origen.lon], {radius:7, color:'#fff', weight:2, fillColor:'#0ea5e9', fillOpacity:1}).addTo(capaRuta);
   L.circleMarker([destino.lat, destino.lon], {radius:7, color:'#fff', weight:2, fillColor:'#ef4444', fillOpacity:1}).addTo(capaRuta);
+  if (intermedio) L.circleMarker([intermedio.lat, intermedio.lon], {radius:7, color:'#fff', weight:2, fillColor:'#f59e0b', fillOpacity:1}).addTo(capaRuta);
   plan.paradas.forEach((p,i) => {
     L.marker([p.c.lat, p.c.lon], {icon: L.divIcon({className:'', html:`<div class="pinStop">${i+1}</div>`, iconSize:[26,26]}), zIndexOffset:1000})
       .on('click', () => openCharger(p.c)).addTo(capaRuta);
@@ -412,10 +496,13 @@ function pintaRuta(coords, plan, origen, destino, enRuta){
   map.fitBounds(linea.getBounds(), {padding:[30,30]});
 }
 
-function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, aviso){
+function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, aviso, ida){
   const out = $('rResultado');
   const minCarga = plan.paradas.reduce((s,p) => s + p.minutos, 0);
-  const wp = plan.paradas.map(p => `${p.c.lat},${p.c.lon}`).join('|');
+  // Puntos intermedios para Google Maps: paradas de ida, el destino del cliente y paradas de vuelta
+  const puntos = plan.paradas.map(p => ({km: p.kmRuta, t: `${p.c.lat},${p.c.lon}`}));
+  if (ida) puntos.push({km: ida.kmIda, t: `${ida.destino.lat},${ida.destino.lon}`});
+  const wp = puntos.sort((a, b) => a.km - b.km).map(p => p.t).join('|');
   const nav = `https://www.google.com/maps/dir/?api=1&origin=${origen.lat},${origen.lon}&destination=${destino.lat},${destino.lon}` +
               (wp ? `&waypoints=${encodeURIComponent(wp)}` : '') + '&travelmode=driving';
   let html = '';
@@ -425,10 +512,19 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
   }
   if (aviso) html += `<div class="aviso">${esc(aviso)}</div>`;
   html += `<div class="resumen">
-    <div><b>${Math.round(totalKm)} km</b><span class="muted">distancia</span></div>
+    <div><b>${Math.round(totalKm)} km</b><span class="muted">${ida ? `ida ${Math.round(ida.kmIda)} + vuelta ${Math.round(totalKm - ida.kmIda)}` : 'distancia'}</span></div>
     <div><b>${fmtH(minConduccion + minCarga)}</b><span class="muted">${plan.paradas.length ? 'con cargas' : 'conduciendo'}</span></div>
-    <div><b>${plan.ok ? Math.round(plan.llegada) + ' %' : '—'}</b><span class="muted">al llegar</span></div>
+    <div><b>${plan.ok ? Math.round(plan.llegada) + ' %' : '—'}</b><span class="muted">${ida ? 'al volver' : 'al llegar'}</span></div>
   </div>`;
+  if (ida && plan.ok){
+    // Batería al dejar al cliente
+    const k = coche.consumo / coche.kwh;
+    const antes = plan.paradas.filter(p => p.kmRuta < ida.kmIda).pop();
+    const socDestino = antes ? antes.socSalida - (ida.kmIda - antes.kmRuta + antes.desvio) * k : rutaCfg.bateria - ida.kmIda * k;
+    const nombreVuelta = {garaje: 'al garaje', tanatorio: 'al Tanatorio de Avilés', aviles: 'a Avilés'}[rutaCfg.vuelta];
+    html += `<div class="stop">🚕 Dejas al cliente con unos <b>${Math.round(socDestino)} %</b> · 🔁 Vuelves ${nombreVuelta} con <b>${Math.round(plan.llegada)} %</b>
+      <span class="muted">(pediste ${ida.cfg.llegada} %)</span></div>`;
+  }
   if (plan.ok && !plan.paradas.length){
     html += `<div class="stop">✅ <b>No necesitas parar.</b> Sales con ${rutaCfg.bateria} % y llegas con unos ${Math.round(plan.llegada)} %.</div>`;
   }
@@ -436,7 +532,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
     const a = appFor(p.c.o);
     html += `<div class="stop">
       <div><span class="n">${i+1}</span><b>${esFav(p.c.o) ? '⭐ ' : ''}${esc(p.c.n || p.c.o)}</b></div>
-      <div class="muted" style="margin:4px 0">${esc(p.c.o)} · km ${Math.round(p.kmRuta)}${p.desvio > 0.3 ? ` · ${p.desvio.toFixed(1)} km de desvío` : ''}</div>
+      <div class="muted" style="margin:4px 0">${ida ? (p.kmRuta < ida.kmIda ? '➡️ Ida · ' : '🔁 Vuelta · ') : ''}${esc(p.c.o)} · km ${Math.round(p.kmRuta)}${p.desvio > 0.3 ? ` · ${p.desvio.toFixed(1)} km de desvío` : ''}</div>
       <div class="row" style="margin:6px 0">
         <span class="tag" style="color:${colorKw(p.c.kw)}"><b>${p.c.kw} kW</b></span>
         <span class="tag">Llegas con ${Math.round(p.socLlegada)} %</span>
