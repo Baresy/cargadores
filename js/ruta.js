@@ -94,22 +94,6 @@ const rutaHTML = `
   <div id="rResultado"></div>
 </div>`;
 document.body.insertAdjacentHTML('beforeend', rutaHTML);
-document.head.insertAdjacentHTML('beforeend', `<style>
-  .geo{position:relative}
-  .sug{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;display:none;max-height:220px;overflow:auto}
-  .sug div{padding:9px 10px;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
-  .sug div:last-child{border-bottom:0}
-  .bat{display:flex;gap:8px;align-items:center}
-  .bat input[type=range]{flex:1;padding:0}
-  .stop{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--bg)}
-  .stop .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#052e16;font-weight:800;margin-right:6px}
-  .resumen{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
-  .resumen div{background:var(--card);border-radius:10px;padding:8px;text-align:center}
-  .resumen b{display:block;font-size:17px}
-  .pinStop{width:26px;height:26px;border-radius:50%;background:var(--acc);border:3px solid #fff;color:#052e16;font-weight:800;display:grid;place-items:center;box-shadow:0 0 0 1px #0007}
-  .aviso{background:#78350f;color:#fde68a;border-radius:10px;padding:10px;margin-top:10px;font-size:14px}
-  details summary{cursor:pointer}
-</style>`);
 // Botón 🧭 en la barra
 const btnRuta = document.createElement('button');
 btnRuta.className = 'btn-ic'; btnRuta.id = 'btnRuta'; btnRuta.title = 'Planificar ruta'; btnRuta.textContent = '🧭';
