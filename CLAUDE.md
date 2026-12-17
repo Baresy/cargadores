@@ -82,19 +82,42 @@ No hay tests en el repo todavía. Lo que se ha usado: servidor local (`python3 -
 - un `window.Android` falso con `add_init_script` (estadoReve, leerBateria…).
 Para la API de REVE real: workflow temporal en GitHub Actions con el secreto (desde el entorno de Claude no hay acceso a mapareve.es).
 
-## Hoja de ruta (elegida por Javier el 17/12/2026, aún sin empezar)
+## Cómo trabajar en este repo (Claude Code)
 
-Orden propuesto: 1 → 2 → 3+4 → 5 → 6.
+- Repositorio: https://github.com/Baresy/cargadores — clónalo (`git clone https://github.com/Baresy/cargadores`) y trabaja dentro.
+- Se trabaja directamente en `main`: cada push publica la web en GitHub Pages en 1–2 minutos (y si cambia `android/`, compila la APK).
+- Antes de subir: probar con Playwright (ver "Cómo probar"), subir `?v=N` de los scripts y la versión de caché de `sw.js`.
+- Al terminar cada punto: contarle a Javier qué ha cambiado y qué tiene que hacer él (normalmente solo cerrar y abrir la app;
+  reinstalar la APK solo si cambió `android/`).
+
+## Hoja de ruta (decidida con Javier el 17/12/2026, aún sin empezar)
+
+Orden: 1 → 2 → 3 → 4.
 
 1. **Ordenar el código.** Sacar CSS y JS de `index.html` a ficheros (`css/app.css`, `js/mapa.js`, `js/ajustes.js`…), sin bundler
    (sigue siendo GitHub Pages tal cual). Añadir los tests de Playwright con mocks a `tests/` para comprobar cada cambio.
-2. ~~CLAUDE.md~~ (este fichero).
-3. **Consumo real aprendido.** Guardar lecturas OBD (fecha, SoC, km) y calcular kWh/100 km reales. Falta saber de dónde sacar los km:
-   ¿hay PID de cuentakilómetros en el bZ4X (mirar en Car Scanner)? Si no, GPS del móvil o pedirlos a mano.
-4. **Ajuste por frío y autovía.** Temperatura (Open-Meteo, gratis y con CORS, o temperatura exterior por OBD) y velocidad por tramo
-   (OSRM con `annotations=speed` o tipo de vía). Aplicar factores sobre el consumo real aprendido.
-5. **Precios de REVE** (`/connectors/tariffs`). Ojo: es el precio del operador; pagando con Electroverse u otra app puede ser distinto,
-   y Javier tiene descuentos propios (tanatorio). Mostrar €/kWh en la ficha, coste por parada y total del viaje, y opción de
-   priorizar barato frente a rápido (cuánto vale un minuto). Descarga por GitHub Actions (muchas páginas: incremental con `date_from`).
-6. **Estado en el propio mapa.** Colorear libre/ocupado los cargadores cercanos o visibles, respetando el límite de 5/hora por punto
-   (máximo N cargadores, caché 12 min, quizá solo al pulsar un botón "ver libres aquí").
+   Sin cambiar nada de lo que ve el usuario.
+
+2. **Consumo ajustable por autovía, frío y calor** (el "consumo real aprendido" por OBD está DESCARTADO).
+   - Consumo base del coche editable (ya existe en "Datos del coche").
+   - Factores de aumento editables a mano por Javier, con valores por defecto razonables, por ejemplo:
+     autovía/autopista +20 %, frío (< 5 °C) +20 %, calor (> 30 °C, aire acondicionado) +10 %.
+   - Detección automática: autovía por tramo con la velocidad de OSRM (`annotations=speed`/`maxspeed` o tipo de vía);
+     temperatura con Open-Meteo (gratis, con CORS) en origen/destino a la hora del viaje.
+   - En la pantalla de ruta, interruptores ❄️ Frío / ☀️ Calor / 🛣️ Autovía con el valor automático pero que Javier pueda
+     forzar, y mostrar en el resultado qué consumo se ha usado.
+
+3. **Precios y con qué se paga.**
+   - Javier paga, si puede, con **su cuenta de Eranovum**: **0,25 €/kWh de noche y 0,30 €/kWh de día**
+     (horario de noche: PENDIENTE de confirmar con Javier). Si no, con **Electroverse**.
+   - Sección "Mis formas de pago" en Ajustes: operadores donde tiene cuenta propia con su precio (fijo o día/noche),
+     y Electroverse como opción general. Electroverse NO sirve en los operadores de la lista de arriba (Repsol, Endesa X Way…).
+   - Precio de cada cargador: el propio de Javier si tiene cuenta; si no, el de REVE (`/connectors/tariffs`, descargado en
+     GitHub Actions de forma incremental con `date_from`) avisando de que con Electroverse puede variar.
+   - Planificador: solo proponer paradas donde Javier PUEDE pagar (cuenta propia o Electroverse compatible); mostrar coste
+     por parada y total del viaje; opción de priorizar barato frente a rápido.
+   - Ficha del cargador: €/kWh y con qué app pagar ("Abrir Eranovum" / "Abrir Electroverse").
+
+4. **Estado en el propio mapa.** Colorear libre/ocupado automáticamente los **cargadores más cercanos** a Javier
+   (5–10 como máximo), respetando el límite de REVE de 5 consultas/hora por punto (caché de 12 min). Necesita la APK
+   (la API de REVE no admite llamadas desde la web).
