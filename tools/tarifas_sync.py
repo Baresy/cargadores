@@ -26,8 +26,8 @@ class Limite(Exception):
     pass
 
 
-def pedir(params):
-    url = BASE + '/connectors/tariffs?' + urllib.parse.urlencode(params)
+def pedir(params, ruta='/connectors/tariffs'):
+    url = BASE + ruta + '?' + urllib.parse.urlencode(params)
     for intento in range(6):
         r = subprocess.run(['curl', '-sS', '-m', '180', '-o', TMP, '-w', '%{http_code}',
                             '-H', 'x-api-key: ' + KEY, '-H', 'Accept: application/json', url],
@@ -47,6 +47,22 @@ def pedir(params):
         else:
             raise RuntimeError(f'HTTP {code}')
     raise Limite()
+
+
+def construir_mapa(quiero):
+    """Las tarifas usan el UUID del punto; los cargadores de la app, el código ES*XXX*…: se juntan con /locations."""
+    mapa, pagina = {}, 1
+    while True:
+        datos = pedir({'limit': 100, 'page': pagina}, '/locations')
+        if not isinstance(datos, list):
+            raise RuntimeError('respuesta inesperada en /locations')
+        for loc in datos:
+            for e in loc.get('evses') or []:
+                if e.get('evse_id') in quiero and e.get('id'):
+                    mapa[e['id']] = e['evse_id']
+        if len(datos) < 100:
+            return mapa
+        pagina += 1
 
 
 def precio_energia(tarifas):
@@ -89,8 +105,16 @@ def main():
     params0 = {'limit': 100}
     if not completa:
         params0['date_from'] = (datetime.fromisoformat(est['ultima_ejecucion']) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    mapa = est.get('mapa') or {}
     if completa and pagina == 1:
         precios = {}
+        try:
+            mapa = construir_mapa(quiero)
+            print(f'Mapa UUID -> código: {len(mapa)} puntos', flush=True)
+        except Limite:
+            print('Límite de REVE al preparar el mapa: lo intento en la próxima ejecución'); return
+    if not mapa:
+        print('Sin mapa de puntos: no se puede seguir'); return
     print(f"Descarga {'completa' if completa else 'incremental'} desde la página {pagina}; puntos que interesan: {len(quiero)}", flush=True)
     terminado = False
     vistos = set()
@@ -100,8 +124,8 @@ def main():
             if not isinstance(datos, list):
                 raise RuntimeError('respuesta inesperada: ' + str(type(datos)))
             for x in datos:
-                ev = x.get('evse_id')
-                if ev not in quiero:
+                ev = mapa.get(x.get('evse_id'))   # UUID -> código ES*…
+                if ev is None:
                     continue
                 p = precio_energia(x.get('tariffs'))
                 if p is None:
@@ -117,7 +141,7 @@ def main():
             pagina += 1
     except Limite:
         print('Límite de REVE: sigo en la próxima ejecución')
-    est = {'precios': precios, 'ultima_ejecucion': AHORA.strftime('%Y-%m-%dT%H:%M:%S'),
+    est = {'mapa': mapa, 'precios': precios, 'ultima_ejecucion': AHORA.strftime('%Y-%m-%dT%H:%M:%S'),
            'completa_el': AHORA.strftime('%Y-%m-%dT%H:%M:%S') if (terminado and completa) else ultima,
            'en_curso': not terminado, 'pagina': pagina}
     os.makedirs('data', exist_ok=True)
