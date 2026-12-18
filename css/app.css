@@ -66,3 +66,4 @@
   .pinStop{width:26px;height:26px;border-radius:50%;background:var(--acc);border:3px solid #fff;color:#052e16;font-weight:800;display:grid;place-items:center;box-shadow:0 0 0 1px #0007}
   .aviso{background:#78350f;color:#fde68a;border-radius:10px;padding:10px;margin-top:10px;font-size:14px}
   details summary{cursor:pointer}
+  .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}

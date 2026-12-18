@@ -14,7 +14,8 @@ const COCHES_BASE = [
 ];
 let coches   = store.get('coches', COCHES_BASE);
 let rutaCfg  = Object.assign({coche:'bz4x', bateria:80, llegada:15, reservaParada:15, cargarHasta:80, minKw:100, pasillo:3, prefFav:15,
-                              vuelta:'no', pctVuelta:{garaje:15, tanatorio:15, aviles:50}},
+                              vuelta:'no', pctVuelta:{garaje:15, tanatorio:15, aviles:50},
+                              facAutovia:20, facFrio:20, facCalor:10, modoAutovia:'auto', modoFrio:'auto', modoCalor:'auto'},
                               store.get('rutaCfg', {}));
 if (!store.get('rutaV2', false)){ rutaCfg.reservaParada = 15; store.set('rutaV2', true); }
 const guardaRuta = () => { store.set('coches', coches); store.set('rutaCfg', rutaCfg); };
@@ -79,14 +80,25 @@ const rutaHTML = `
       <option value="1">1 km</option><option value="3">3 km</option><option value="5">5 km</option><option value="10">10 km</option></select></div>
   </div>
 
+  <label>Consumo según el viaje</label>
+  <div class="three">
+    <div><select id="rModoFrio" title="Frío"><option value="auto">❄️ Auto</option><option value="si">❄️ Sí</option><option value="no">❄️ No</option></select></div>
+    <div><select id="rModoCalor" title="Calor"><option value="auto">☀️ Auto</option><option value="si">☀️ Sí</option><option value="no">☀️ No</option></select></div>
+    <div><select id="rModoAutovia" title="Autovía"><option value="auto">🛣️ Auto</option><option value="si">🛣️ Sí</option><option value="no">🛣️ No</option></select></div>
+  </div>
+  <div class="muted" id="rConsInfo" style="margin-top:4px">Auto = la app lo detecta al calcular (temperatura y tipo de vía). Puedes forzarlo.</div>
+
   <details style="margin-top:10px"><summary class="muted">Datos del coche</summary>
     <div class="two">
       <div><label>Batería útil (kWh)</label><input id="cKwh" type="number" step="0.1"></div>
       <div><label>Consumo real (kWh/100 km)</label><input id="cCons" type="number" step="0.1"></div>
       <div><label>Carga rápida máx. (kW)</label><input id="cDcMax" type="number"></div>
       <div><label>Media real 10–80 % (kW)</label><input id="cDcMed" type="number"></div>
+      <div><label>Más consumo en autovía (%)</label><input id="fAut" type="number" step="1"></div>
+      <div><label>Más consumo con frío &lt; 5 °C (%)</label><input id="fFrio" type="number" step="1"></div>
+      <div><label>Más consumo con calor &gt; 30 °C (%)</label><input id="fCalor" type="number" step="1"></div>
     </div>
-    <div class="muted" style="margin-top:6px">En invierno o por autovía a 120 el consumo sube: si ves que llegas con menos batería de la calculada, súbelo.</div>
+    <div class="muted" style="margin-top:6px">El consumo real es el de uso normal; en autovía, con frío o con calor la app lo sube con estos porcentajes. Si llegas con menos batería de la calculada, súbelos.</div>
     <button class="small-btn" id="cReset">Valores de fábrica</button>
   </details>
 
@@ -150,6 +162,8 @@ function pintaForm(){
   $('rBat').value = rutaCfg.bateria; $('rBatTxt').textContent = rutaCfg.bateria + ' %';
   pintaVuelta();
   const c = cocheActual();
+  $('rModoFrio').value = rutaCfg.modoFrio; $('rModoCalor').value = rutaCfg.modoCalor; $('rModoAutovia').value = rutaCfg.modoAutovia;
+  $('fAut').value = rutaCfg.facAutovia; $('fFrio').value = rutaCfg.facFrio; $('fCalor').value = rutaCfg.facCalor;
   $('cKwh').value = c.kwh; $('cCons').value = c.consumo; $('cDcMax').value = c.dcMax; $('cDcMed').value = c.dcMedia;
 }
 $('rVuelta').onchange = () => { rutaCfg.vuelta = $('rVuelta').value; guardaRuta(); pintaVuelta(); };
@@ -167,6 +181,10 @@ $('rBat').oninput = () => { rutaCfg.bateria = +$('rBat').value; $('rBatTxt').tex
 $('rCoche').onchange = () => { rutaCfg.coche = $('rCoche').value; guardaRuta(); pintaForm(); };
 [['rLlegada','llegada'],['rReserva','reservaParada'],['rPref','prefFav'],['rHasta','cargarHasta'],['rMinKw','minKw'],['rPasillo','pasillo']].forEach(([id,k]) =>
   $(id).onchange = () => { rutaCfg[k] = +$(id).value; guardaRuta(); });
+[['rModoFrio','modoFrio'],['rModoCalor','modoCalor'],['rModoAutovia','modoAutovia']].forEach(([id,k]) =>
+  $(id).onchange = () => { rutaCfg[k] = $(id).value; guardaRuta(); });
+[['fAut','facAutovia'],['fFrio','facFrio'],['fCalor','facCalor']].forEach(([id,k]) =>
+  $(id).onchange = () => { const v = parseFloat($(id).value); if (v >= 0 && v <= 100){ rutaCfg[k] = v; guardaRuta(); } else $(id).value = rutaCfg[k]; });
 [['cKwh','kwh'],['cCons','consumo'],['cDcMax','dcMax'],['cDcMed','dcMedia']].forEach(([id,k]) =>
   $(id).onchange = () => { const v = parseFloat($(id).value); if (v > 0){ cocheActual()[k] = v; guardaRuta(); } });
 $('cReset').onclick = () => {
@@ -373,9 +391,41 @@ function planificar(totalKm, enRuta, coche, cfg){
   return {ok:true, paradas, llegada: fin.llegada};
 }
 
+// ---------- Consumo según autovía, frío y calor ----------
+const VEL_AUTOVIA = 85, T_FRIO = 5, T_CALOR = 30;
+// Temperatura actual en un punto (Open-Meteo, gratis y con CORS). Devuelve null si falla.
+async function temperaturaEn(p){
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m`).then(x => x.json());
+    const t = r && r.current && r.current.temperature_2m;
+    return typeof t === 'number' ? t : null;
+  } catch(e){ return null; }
+}
+// Calcula el consumo ajustado. auto: {tMin, tMax, shareAutovia} (null = sin dato)
+function consumoAjustado(base, cfg, auto){
+  const n = x => x === null || x === undefined;
+  const modo = (m, a) => m === 'si' ? 1 : m === 'no' ? 0 : (n(a) ? 0 : a);
+  const frio = modo(cfg.modoFrio, n(auto.tMin) ? null : (auto.tMin < T_FRIO ? 1 : 0));
+  const calor = modo(cfg.modoCalor, n(auto.tMax) ? null : (auto.tMax > T_CALOR ? 1 : 0));
+  const aut = cfg.modoAutovia === 'si' ? 1 : cfg.modoAutovia === 'no' ? 0 : (n(auto.shareAutovia) ? 0 : auto.shareAutovia);
+  const pFrio = frio * cfg.facFrio, pCalor = calor * cfg.facCalor, pAut = aut * cfg.facAutovia;
+  const consumo = base * (1 + (pFrio + pCalor + pAut) / 100);
+  const partes = [];
+  if (pAut) partes.push(`+${Math.round(pAut)} % autovía${aut < 1 ? ` (${Math.round(aut * 100)} % del trayecto)` : ''}`);
+  if (pFrio) partes.push(`+${Math.round(pFrio)} % frío`);
+  if (pCalor) partes.push(`+${Math.round(pCalor)} % calor`);
+  const det = [];
+  if (!n(auto.tMin)) det.push(`${Math.round(auto.tMin)} °C`);
+  if (!n(auto.shareAutovia)) det.push(`autovía ${Math.round(auto.shareAutovia * 100)} %`);
+  return {consumo, base, partes, texto: `${consumo.toFixed(1).replace('.', ',')} kWh/100 km` +
+    (partes.length ? ` (base ${String(base).replace('.', ',')} ${partes.join(', ')})` : ' (sin recargos)') +
+    (det.length ? ` · detectado: ${det.join(', ')}` : '')};
+}
+let infoConsumo = '';
+
 // Una ruta por carretera entre dos puntos (OSRM), con los km acumulados ajustados a la distancia real
 async function tramoOSRM(a, b){
-  const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+  const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&annotations=speed,distance`;
   const r = await fetch(url).then(x => x.json());
   if (!r.routes || !r.routes.length) throw new Error('No se encontró ruta');
   const ruta = r.routes[0], coords = ruta.geometry.coordinates, cumKm = [0];
@@ -383,7 +433,16 @@ async function tramoOSRM(a, b){
     cumKm.push(cumKm[i-1] + km([coords[i-1][1], coords[i-1][0]], [coords[i][1], coords[i][0]]));
   const kmR = ruta.distance / 1000, f = kmR / (cumKm[cumKm.length-1] || 1);
   for (let i = 0; i < cumKm.length; i++) cumKm[i] *= f;
-  return {coords, cumKm, km: kmR, min: ruta.duration / 60};
+  // Kilómetros "de autovía": tramos donde OSRM da 85 km/h o más (autovías, autopistas y vías rápidas)
+  let kmRapidos = null;
+  try {
+    const an = ruta.legs.map(l => l.annotation);
+    const sp = an.flatMap(a => a.speed), di = an.flatMap(a => a.distance);
+    if (sp.length && sp.length === di.length){
+      kmRapidos = 0; sp.forEach((v, i) => { if (v * 3.6 >= VEL_AUTOVIA) kmRapidos += di[i] / 1000; });
+    }
+  } catch(e){ kmRapidos = null; }
+  return {coords, cumKm, km: kmR, min: ruta.duration / 60, kmRapidos};
 }
 
 let capaRuta = null;
@@ -418,7 +477,16 @@ $('rCalcular').onclick = async () => {
     const cfgPlan = vuelta ? {...rutaCfg, llegada: rutaCfg.pctVuelta[rutaCfg.vuelta]} : rutaCfg;
     const destinoFinal = vuelta || destino;
 
-    const coche = cocheActual();
+    // Consumo según el viaje (temperatura en origen y destino + parte de autovía)
+    const [t1, t2] = await Promise.all([temperaturaEn(origen), temperaturaEn(destino)]);
+    const temps = [t1, t2].filter(t => t !== null);
+    const conRapidos = tramos.every(t => t.kmRapidos !== null);
+    const cAj = consumoAjustado(cocheActual().consumo, rutaCfg, {
+      tMin: temps.length ? Math.min(...temps) : null, tMax: temps.length ? Math.max(...temps) : null,
+      shareAutovia: conRapidos ? tramos.reduce((a, t) => a + t.kmRapidos, 0) / totalKm : null});
+    infoConsumo = cAj.texto;
+    $('rConsInfo').textContent = '🔋 ' + cAj.texto;
+    const coche = {...cocheActual(), consumo: cAj.consumo};
     let enRuta = enRutaPara(rutaCfg.minKw);
     let plan = planificar(totalKm, enRuta, coche, cfgPlan);
     let aviso = '';
@@ -531,7 +599,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
     </div>`;
   });
   html += `<a class="act sec" target="_blank" rel="noopener" href="${esc(nav)}" style="margin-top:6px">🗺️ Navegar con Google Maps${plan.paradas.length ? ' (con paradas)' : ''}</a>
-    <div class="muted" style="margin-top:8px">Cálculo para ${esc(coche.nombre)}: ${coche.kwh} kWh útiles, ${coche.consumo} kWh/100 km. Tiempos de carga aproximados.</div>`;
+    <div class="muted" style="margin-top:8px">Cálculo para ${esc(coche.nombre)}: ${coche.kwh} kWh útiles. Consumo usado: ${esc(infoConsumo)}. Tiempos de carga aproximados.</div>`;
   out.innerHTML = html;
   out.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => openCharger(plan.paradas[+b.dataset.ver].c));
   if (window.pintaEstadoParadas) window.pintaEstadoParadas(plan.paradas);
