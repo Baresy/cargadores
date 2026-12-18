@@ -23,11 +23,12 @@ y no requieren reinstalar la APK.
 | `js/ajustes.js` | Pantalla de Ajustes (apps, operadores) y carga de `chargers.json` |
 | `js/pagos.js` | Formas de pago: cuentas propias (Eranovum día/noche), Electroverse y sus exclusiones, tarifas de REVE (`data/tarifas.json`). `infoPrecio`, `appPago`, `puedePagar`, `esNoche` |
 | `js/estado.js` | Disponibilidad en tiempo real (REVE) vía `Android.estadoReve`; caché 12 min por punto; `pintaEstado`, `pintaEstadoParadas`, `paradasAveriadas` |
+| `js/cerca.js` | Estado en el mapa: aros libre/ocupado/averiado en los 8 cargadores más cercanos (`actualizarCerca`) |
 | `js/ruta.js` | Planificador: coches, consumo ajustable, OBD + calibración, buscador (Nominatim), rutas (OSRM), algoritmo de paradas, vuelta del taxi, costes |
 | `tests/` | Tests de Playwright con mocks: `python tests/run_tests.py` (ejecuta también `tests/test_*.py`) |
 | `sw.js` | Service worker (red primero). Al cambiar JS/CSS, subir `?v=N` en `index.html` y la versión de la caché |
 
-Todos los `.js` son scripts clásicos que comparten el ámbito global (orden de carga en `index.html`: base, mapa, ajustes, pagos, estado, ruta). Sin módulos.
+Todos los `.js` son scripts clásicos que comparten el ámbito global (orden de carga en `index.html`: base, mapa, ajustes, pagos, estado, ruta, cerca). Sin módulos.
 | `chargers.json` | Datos que usa la app (generado, no editar a mano) |
 | `data/reve.json` | Estado de la descarga de REVE (generado) |
 | `tools/convert.py` | XML DATEX II de la DGT → `dgt.json` |
@@ -121,9 +122,11 @@ Para la API de REVE real: workflow temporal en GitHub Actions con el secreto (de
    repite la completa. Primera descarga el 18/12/2026: ~5.500 de ~6.600 cargadores con precio de energía. Si un día falla,
    `continue-on-error` evita que se estropee la actualización de cargadores; la app sigue funcionando sin `data/tarifas.json`.
 
-4. **Estado en el propio mapa.** Colorear libre/ocupado automáticamente los **cargadores más cercanos** a Javier
-   (5–10 como máximo), respetando el límite de REVE de 5 consultas/hora por punto (caché de 12 min). Necesita la APK
-   (la API de REVE no admite llamadas desde la web). **Sin empezar.**
+4. ✅ **Estado en el propio mapa** (18/12/2026, `js/cerca.js`). Con la APK y la clave de REVE, los **8 cargadores más cercanos**
+   (a menos de 25 km, que cumplan el filtro de potencia) llevan un aro de color: 🟢 con el nº de puntos libres, 🟠 todos ocupados,
+   🔴 ✕ todos averiados. Se consultan como mucho 6 puntos por cargador (≤40 por consulta) y se refresca al moverse más de 1,5 km
+   o cada 12 min (la misma caché de `estado.js`, así se respeta el límite de 5/hora por punto). Posición con `watchPosition` de
+   baja precisión. Texto "🟢 X de 8 cercanos con sitio libre" sobre el contador. Tests en `tests/test_cerca.py`.
 
 ### Lecciones de la noche del 17–18/12/2026
 - `git push` desde el PC pide iniciar sesión en GitHub una vez (Git Credential Manager); luego funciona. Identidad de commit: `Baresy <Baresy@users.noreply.github.com>`.
