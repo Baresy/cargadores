@@ -16,14 +16,23 @@ y no requieren reinstalar la APK.
 
 | Fichero | Qué hace |
 |---|---|
-| `index.html` | Mapa (Leaflet + markercluster en `lib/`), ficha de cargador, Ajustes, favoritos, apps por operador. Variables globales compartidas: `map`, `cluster`, `DATA`, `apps`, `opMap`, `favs`, `store`, `NATIVE`, `esc`, `km`, `show`, `hide`, `openCharger`, `appFor`, `appLink`, `iconFor`, `colorKw`, `myPos` |
-| `estado.js` | Disponibilidad en tiempo real (REVE) vía `Android.estadoReve`; caché 12 min por punto; `pintaEstado`, `pintaEstadoParadas`, `paradasAveriadas` |
-| `ruta.js` | Planificador: coches, OBD + calibración, buscador (Nominatim), rutas (OSRM), algoritmo de paradas, vuelta del taxi |
-| `sw.js` | Service worker (red primero). Al cambiar JS, subir `?v=N` en las etiquetas `<script>` de `index.html` y la versión de la caché |
+| `index.html` | Solo la estructura (barra, hojas de Ficha y Ajustes) y las etiquetas `<script>`/`<link>` con `?v=N` |
+| `css/app.css` | Todos los estilos (incluidos los del planificador) |
+| `js/base.js` | Ajustes guardados (`store`, `apps`, `opMap`, `favs`…), puente nativo (`NATIVE`), `appFor`, `appLink` |
+| `js/mapa.js` | Mapa Leaflet, `render`, ficha del cargador (`openCharger`), filtros y ubicación (`myPos`) |
+| `js/ajustes.js` | Pantalla de Ajustes (apps, operadores) y carga de `chargers.json` |
+| `js/pagos.js` | Formas de pago: cuentas propias (Eranovum día/noche), Electroverse y sus exclusiones, tarifas de REVE (`data/tarifas.json`). `infoPrecio`, `appPago`, `puedePagar`, `esNoche` |
+| `js/estado.js` | Disponibilidad en tiempo real (REVE) vía `Android.estadoReve`; caché 12 min por punto; `pintaEstado`, `pintaEstadoParadas`, `paradasAveriadas` |
+| `js/ruta.js` | Planificador: coches, consumo ajustable, OBD + calibración, buscador (Nominatim), rutas (OSRM), algoritmo de paradas, vuelta del taxi, costes |
+| `tests/` | Tests de Playwright con mocks: `python tests/run_tests.py` (ejecuta también `tests/test_*.py`) |
+| `sw.js` | Service worker (red primero). Al cambiar JS/CSS, subir `?v=N` en `index.html` y la versión de la caché |
+
+Todos los `.js` son scripts clásicos que comparten el ámbito global (orden de carga en `index.html`: base, mapa, ajustes, pagos, estado, ruta). Sin módulos.
 | `chargers.json` | Datos que usa la app (generado, no editar a mano) |
 | `data/reve.json` | Estado de la descarga de REVE (generado) |
 | `tools/convert.py` | XML DATEX II de la DGT → `dgt.json` |
 | `tools/reve_sync.py` | Descarga emplazamientos de REVE → `data/reve.json` (completa semanal, incremental el resto) |
+| `tools/tarifas_sync.py` | Tarifas de REVE (`/connectors/tariffs`) → `data/tarifas_evse.json` (estado) y `data/tarifas.json` (`{id_cargador: [mín, máx]}` €/kWh, lo que lee la app) |
 | `tools/build.py` | Junta REVE (principal) + DGT (solo los que REVE no tiene, a >120 m) → `chargers.json` |
 | `android/` | App Android (Java, sin Kotlin): `MainActivity.java` (WebView + puente), `ObdBle.java` (OBD por BLE) |
 | `.github/workflows/actualizar-datos.yml` | 2 veces al día: DGT + REVE → `chargers.json`, y hace commit |
@@ -48,7 +57,7 @@ Formato de cada cargador en `chargers.json`: `{id, n (nombre), o (operador), lat
 - En las URL, los `*` de los `evse_id` hay que codificarlos como `%2A` (sin codificar → 504).
 - `/evses/{evse_id}/status` da `AVAILABLE | CHARGING | BLOCKED | RESERVED | OUTOFORDER | INOPERATIVE | PLANNED | REMOVED | UNKNOWN`.
 - `/evses/operational_status` solo da un booleano (funciona / no funciona).
-- `/connectors/tariffs` (sin explorar aún): tarifas por conector (~46.000, paginado).
+- `/connectors/tariffs` (explorado el 18/12/2026): lista (formato OCPI) de `{evse_id, connector_id, tariffs:[{elements:[{price_components:[{type, price, vat, step_size}], restrictions}]}]}`. Paginación `limit=100&page=N` (~456 páginas; funciona). **El `evse_id` de las tarifas es el UUID del punto (campo `id` del evse en `/locations`), NO el código `ES*XXX*…`** que usa `chargers.json`: por eso `tarifas_sync.py` recorre antes `/locations` para hacer el mapa UUID → código. El filtro `evse_id=` no filtra; `/evses` y `/evses/{id}/tariffs` dan 403 (solo `/evses/{id}`, `/evses/{id}/status`, `/locations`, `/connectors/tariffs`). Tipos de precio: `ENERGY` (€/kWh), `FLAT`, `PARKING_TIME`, `TIME`, `CONGESTION_TIME`. Restricciones: `start_time/end_time/day_of_week`, `max_power`, `start_date/end_date`, `min/max_duration`… Algunos puntos no tienen `ENERGY`. No se sabe si el `price` lleva IVA (trae `vat: 21`): la app lo muestra tal cual y avisa de que con Electroverse puede variar.
 - La API no admite CORS: desde la web no se puede llamar, solo desde la APK (Java) o desde GitHub Actions.
 
 **DGT**: el XML está en `https://nap.dgt.es/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml` (la URL antigua de infocar.dgt.es da 502). Se actualiza cada 24 h y le faltan muchos cargadores: REVE es la fuente principal.
@@ -76,7 +85,7 @@ Plenoil, Punto Recargas, Zero Carbon, B:SM, Bonpreu, Maksu, Fenie, Naturgy… (r
 
 ## Cómo probar
 
-No hay tests en el repo todavía. Lo que se ha usado: servidor local (`python3 -m http.server`) + Playwright (Chromium) con:
+`python tests/run_tests.py` (hace falta `pip install playwright` y `playwright install chromium`; en el PC de Javier hay un venv en `C:\Users\Manza\cargadores-venv`). Lanza un servidor local con hilos (¡con `request_queue_size` alto, si no se pierden scripts y los fallos son intermitentes!) y Playwright (Chromium) con:
 - `service_workers='block'` en el contexto (si no, el SW se salta los mocks),
 - `page.route('**/*')` para simular OSRM, Nominatim (con cabecera `Access-Control-Allow-Origin: *`) y cortar los mapas,
 - un `window.Android` falso con `add_init_script` (estadoReve, leerBateria…).
@@ -85,39 +94,39 @@ Para la API de REVE real: workflow temporal en GitHub Actions con el secreto (de
 ## Cómo trabajar en este repo (Claude Code)
 
 - Repositorio: https://github.com/Baresy/cargadores — clónalo (`git clone https://github.com/Baresy/cargadores`) y trabaja dentro.
-- Se trabaja directamente en `main`: cada push publica la web en GitHub Pages en 1–2 minutos (y si cambia `android/`, compila la APK).
+- Se trabaja en `main` (o en una rama y se fusiona, `--ff-only`): cada push publica la web en GitHub Pages en 1–2 minutos (y si cambia `android/`, compila la APK).
 - Antes de subir: probar con Playwright (ver "Cómo probar"), subir `?v=N` de los scripts y la versión de caché de `sw.js`.
 - Al terminar cada punto: contarle a Javier qué ha cambiado y qué tiene que hacer él (normalmente solo cerrar y abrir la app;
   reinstalar la APK solo si cambió `android/`).
 
-## Hoja de ruta (decidida con Javier el 17/12/2026, aún sin empezar)
+## Hoja de ruta (decidida con Javier el 17/12/2026; puntos 1–3 hechos la noche del 17 al 18/12/2026)
 
-Orden: 1 → 2 → 3 → 4.
+1. ✅ **Ordenar el código.** CSS y JS fuera de `index.html` (`css/app.css`, `js/*.js`), sin bundler. Tests en `tests/`.
 
-1. **Ordenar el código.** Sacar CSS y JS de `index.html` a ficheros (`css/app.css`, `js/mapa.js`, `js/ajustes.js`…), sin bundler
-   (sigue siendo GitHub Pages tal cual). Añadir los tests de Playwright con mocks a `tests/` para comprobar cada cambio.
-   Sin cambiar nada de lo que ve el usuario.
+2. ✅ **Consumo ajustable por autovía, frío y calor.** En la pantalla de ruta, tres selectores ❄️ Frío / ☀️ Calor / 🛣️ Autovía
+   (Auto / Sí / No). Auto = temperatura actual de Open-Meteo en origen y destino (frío < 5 °C, calor > 30 °C) y parte del
+   trayecto con velocidad OSRM ≥ 85 km/h (`annotations=speed,distance`; recargo proporcional a esa parte). Porcentajes
+   editables en "Datos del coche" (por defecto +20 % autovía, +20 % frío, +10 % calor). El resultado muestra el consumo usado.
+   Simplificación: se usa la temperatura de ahora (no la de la hora del viaje) y un consumo medio para todo el trayecto.
 
-2. **Consumo ajustable por autovía, frío y calor** (el "consumo real aprendido" por OBD está DESCARTADO).
-   - Consumo base del coche editable (ya existe en "Datos del coche").
-   - Factores de aumento editables a mano por Javier, con valores por defecto razonables, por ejemplo:
-     autovía/autopista +20 %, frío (< 5 °C) +20 %, calor (> 30 °C, aire acondicionado) +10 %.
-   - Detección automática: autovía por tramo con la velocidad de OSRM (`annotations=speed`/`maxspeed` o tipo de vía);
-     temperatura con Open-Meteo (gratis, con CORS) en origen/destino a la hora del viaje.
-   - En la pantalla de ruta, interruptores ❄️ Frío / ☀️ Calor / 🛣️ Autovía con el valor automático pero que Javier pueda
-     forzar, y mostrar en el resultado qué consumo se ha usado.
-
-3. **Precios y con qué se paga.**
-   - Javier paga, si puede, con **su cuenta de Eranovum**: **0,25 €/kWh de noche y 0,30 €/kWh de día**
-     (horario de noche: PENDIENTE de confirmar con Javier). Si no, con **Electroverse**.
-   - Sección "Mis formas de pago" en Ajustes: operadores donde tiene cuenta propia con su precio (fijo o día/noche),
-     y Electroverse como opción general. Electroverse NO sirve en los operadores de la lista de arriba (Repsol, Endesa X Way…).
-   - Precio de cada cargador: el propio de Javier si tiene cuenta; si no, el de REVE (`/connectors/tariffs`, descargado en
-     GitHub Actions de forma incremental con `date_from`) avisando de que con Electroverse puede variar.
-   - Planificador: solo proponer paradas donde Javier PUEDE pagar (cuenta propia o Electroverse compatible); mostrar coste
-     por parada y total del viaje; opción de priorizar barato frente a rápido.
-   - Ficha del cargador: €/kWh y con qué app pagar ("Abrir Eranovum" / "Abrir Electroverse").
+3. ✅ **Precios y con qué se paga.** "Mis formas de pago" en Ajustes: cuentas propias con precio día/noche (por defecto Eranovum
+   0,30 € día / 0,25 € noche, **noche de 23:00 a 07:00**, confirmado por Javier el 18/12/2026; el horario es editable) y Electroverse
+   (con la lista editable de operadores donde no sirve). El planificador solo propone paradas donde se puede pagar (si no hay
+   forma, reintenta incluyendo las demás y avisa), muestra €/kWh y coste por parada y total, y tiene "Priorizar: rápido / barato"
+   (en barato, 1 € cuenta como 6 min). La ficha muestra el precio y abre la app con la que se paga.
+   Precio sin cuenta propia: tarifas de REVE (`data/tarifas.json`, ver `tools/tarifas_sync.py` y la sección de la API).
+   Estado de las tarifas de REVE: descarga completa de ~456 páginas; REVE corta por límite (429) hacia la página ~410, así que
+   `tarifas_sync.py` guarda por dónde iba (`en_curso`, `pagina` en `data/tarifas_evse.json`) y sigue en la siguiente
+   ejecución del workflow (2 al día). A partir de ahí, cada ejecución pide solo lo cambiado (`date_from`) y una vez por semana
+   repite la completa. Primera descarga el 18/12/2026: ~5.500 de ~6.600 cargadores con precio de energía. Si un día falla,
+   `continue-on-error` evita que se estropee la actualización de cargadores; la app sigue funcionando sin `data/tarifas.json`.
 
 4. **Estado en el propio mapa.** Colorear libre/ocupado automáticamente los **cargadores más cercanos** a Javier
    (5–10 como máximo), respetando el límite de REVE de 5 consultas/hora por punto (caché de 12 min). Necesita la APK
-   (la API de REVE no admite llamadas desde la web).
+   (la API de REVE no admite llamadas desde la web). **Sin empezar.**
+
+### Lecciones de la noche del 17–18/12/2026
+- `git push` desde el PC pide iniciar sesión en GitHub una vez (Git Credential Manager); luego funciona. Identidad de commit: `Baresy <Baresy@users.noreply.github.com>`.
+- Los tests deben usar una ruta con cargadores cerca (la falsa pasa por Oviedo, Pajares, León, Valladolid y Adanero): una recta Avilés–Madrid no tiene ninguno y el planificador dice "no hay cargadores alcanzables".
+- Los precios del consumo, como 22,75, se redondean a 22,7 o 22,8 según el flotante: los tests aceptan ambos.
+- No subir `__pycache__` (hay `.gitignore`).

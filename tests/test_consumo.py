@@ -20,7 +20,7 @@ def run(p, nueva, calcular, check):
     t = pg.inner_text('#rConsInfo')
     check('forzado: solo frío 21,0', '21,0 kWh/100 km' in t and 'frío' in t and 'autovía' not in t.split('detectado')[0], t)
     # Editar factores a mano y que se guarden
-    pg.click('#btnRuta'); pg.click('#ruta details summary'); pg.fill('#fFrio', '30'); pg.dispatch_event('#fFrio', 'change')
+    pg.click('#btnRuta'); pg.wait_for_timeout(400); pg.click('#ruta details summary'); pg.fill('#fFrio', '30'); pg.dispatch_event('#fFrio', 'change')
     pg.reload(); pg.wait_for_function("document.getElementById('count').textContent.length>3")
     pg.click('#btnRuta')
     check('factor editado se guarda', pg.input_value('#fFrio') == '30', pg.input_value('#fFrio'))
