@@ -63,13 +63,14 @@ function renderOps(focus){
 document.getElementById('opFilter').oninput = () => renderOps();
 function openCfg(op){
   document.getElementById('opFilter').value = op || '';
-  renderApps(); renderCfgSelects(); show('cfg');
+  renderApps(); renderCfgSelects(); if (window.renderPagos) renderPagos(); show('cfg');
   if (op) setTimeout(() => document.getElementById('opFilter').scrollIntoView({block:'start'}), 250);
 }
 document.getElementById('btnCfg').onclick = () => openCfg('');
 document.getElementById('resetCfg').onclick = () => {
   if (!confirm('¿Volver a los ajustes iniciales?')) return;
-  ['apps','opMap','defApp'].forEach(store.del);
+  ['apps','opMap','defApp','pagos'].forEach(store.del);
+  if (typeof PAGOS_BASE !== 'undefined') pagos = JSON.parse(JSON.stringify(PAGOS_BASE));
   apps = JSON.parse(JSON.stringify(DEFAULT_APPS)); opMap = {}; defApp = 'electroverse';
   openCfg('');
 };

@@ -11,6 +11,7 @@ class Silencioso(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=RAIZ, **k)
     def log_message(self, *a, **k): pass
 socketserver.ThreadingTCPServer.daemon_threads = True
+socketserver.ThreadingTCPServer.request_queue_size = 256
 srv = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Silencioso)
 PORT = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -18,15 +19,24 @@ URL = f'http://127.0.0.1:{PORT}/index.html'
 CORS = {'Access-Control-Allow-Origin': '*'}
 
 # Ruta falsa Avilés -> Madrid en línea recta (~ 400 km) con velocidad por tramo
+VIA = [[-5.85, 43.36], [-5.77, 42.99], [-5.57, 42.60], [-4.73, 41.65], [-4.60, 40.94]]  # Oviedo, Pajares, León, Valladolid, Adanero
 def ruta_falsa(a, b, vel=100):
-    n = 80
-    coords = [[a[0] + (b[0]-a[0])*i/n, a[1] + (b[1]-a[1])*i/n] for i in range(n+1)]
     import math
-    d = 0
-    for i in range(1, n+1):
-        la = math.radians(coords[i][1]); d += math.hypot((coords[i][0]-coords[i-1][0])*math.cos(la), coords[i][1]-coords[i-1][1])*111.2
-    return {'routes': [{'distance': d*1000, 'duration': d/vel*3600, 'geometry': {'coordinates': coords},
-        'legs': [{'annotation': {'speed': [vel/3.6]*n, 'distance': [d*1000/n]*n}}]}]}
+    pts = [a, b]
+    if abs(a[1] - b[1]) > 2:   # trayecto largo Asturias <-> Madrid: pasa por la A-66 y la A-6
+        pts = [a] + (VIA if a[1] > b[1] else VIA[::-1]) + [b]
+    coords = []
+    for (p0, p1) in zip(pts, pts[1:]):
+        n = 20
+        for i in range(n + (1 if p1 is pts[-1] else 0)):
+            coords.append([p0[0] + (p1[0]-p0[0])*i/n, p0[1] + (p1[1]-p0[1])*i/n])
+    dist = []
+    for i in range(1, len(coords)):
+        la = math.radians(coords[i][1])
+        dist.append(math.hypot((coords[i][0]-coords[i-1][0])*math.cos(la), coords[i][1]-coords[i-1][1])*111.2*1000)
+    d = sum(dist)
+    return {'routes': [{'distance': d, 'duration': d/1000/vel*3600, 'geometry': {'coordinates': coords},
+        'legs': [{'annotation': {'speed': [vel/3.6]*len(dist), 'distance': dist}}]}]}
 
 ANDROID = """
 window.Android = {abrirApp(){}, appsInstaladas(){return '[]'}, version(){return '1'},
@@ -57,11 +67,12 @@ def check(nombre, cond, extra=''):
     print(('  OK  ' if cond else '  FALLO ') + nombre + (' ' + str(extra) if (extra and not cond) else ''))
     if not cond: ok = False
 
-def nueva(p, native=True, temp=15, init=''):
+def nueva(p, native=True, temp=15, init='', tarifas=None):
     b = p.chromium.launch()
     ctx = b.new_context(service_workers='block', viewport={'width': 400, 'height': 800}, locale='es-ES',
                         geolocation={'latitude': 43.556, 'longitude': -5.924}, permissions=['geolocation'])
     mocks(ctx, temp)
+    if tarifas is not None: ctx.route('**/data/tarifas.json', lambda r: r.fulfill(json=tarifas))
     if native: ctx.add_init_script(ANDROID)
     if init: ctx.add_init_script(init)
     pg = ctx.new_page(); errs = []
@@ -91,7 +102,7 @@ with sync_playwright() as p:
     check('ajustes abre', pg.evaluate("document.getElementById('cfg').classList.contains('open')"))
     pg.click('#cfg .close')
     calcular(pg)
-    check('ruta calculada con km', 'km' in pg.inner_text('#rResultado'))
+    check('ruta calculada con paradas', 'km' in pg.inner_text('#rResultado') and 'No encuentro' not in pg.inner_text('#rResultado'), pg.inner_text('#rResultado')[:200])
     check('sin errores JS', not errs, errs)
     b.close()
     for m in extra:

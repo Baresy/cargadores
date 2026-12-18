@@ -15,7 +15,7 @@ const COCHES_BASE = [
 let coches   = store.get('coches', COCHES_BASE);
 let rutaCfg  = Object.assign({coche:'bz4x', bateria:80, llegada:15, reservaParada:15, cargarHasta:80, minKw:100, pasillo:3, prefFav:15,
                               vuelta:'no', pctVuelta:{garaje:15, tanatorio:15, aviles:50},
-                              facAutovia:20, facFrio:20, facCalor:10, modoAutovia:'auto', modoFrio:'auto', modoCalor:'auto'},
+                              facAutovia:20, facFrio:20, facCalor:10, modoAutovia:'auto', modoFrio:'auto', modoCalor:'auto', prioridad:'rapido'},
                               store.get('rutaCfg', {}));
 if (!store.get('rutaV2', false)){ rutaCfg.reservaParada = 15; store.set('rutaV2', true); }
 const guardaRuta = () => { store.set('coches', coches); store.set('rutaCfg', rutaCfg); };
@@ -79,6 +79,8 @@ const rutaHTML = `
     <div><label>Desvío máximo</label><select id="rPasillo">
       <option value="1">1 km</option><option value="3">3 km</option><option value="5">5 km</option><option value="10">10 km</option></select></div>
   </div>
+  <label>Priorizar</label>
+  <select id="rPrio"><option value="rapido">⏱️ Lo más rápido</option><option value="barato">💶 Lo más barato</option></select>
 
   <label>Consumo según el viaje</label>
   <div class="three">
@@ -157,6 +159,7 @@ function pintaForm(){
     return t.charAt(0) + t.slice(1).toLowerCase(); };
   $('rFavTxt').textContent = favs && favs.length ? '⭐ Favoritos: ' + favs.map(corto).join(', ') : 'Sin favoritos: márcalos con ⭐ en la ficha de un cargador o en Ajustes.';
   pct('rHasta', [60,70,80,90,100], rutaCfg.cargarHasta);
+  $('rPrio').value = rutaCfg.prioridad;
   $('rMinKw').value = String(rutaCfg.minKw);
   $('rPasillo').value = String(rutaCfg.pasillo);
   $('rBat').value = rutaCfg.bateria; $('rBatTxt').textContent = rutaCfg.bateria + ' %';
@@ -181,7 +184,7 @@ $('rBat').oninput = () => { rutaCfg.bateria = +$('rBat').value; $('rBatTxt').tex
 $('rCoche').onchange = () => { rutaCfg.coche = $('rCoche').value; guardaRuta(); pintaForm(); };
 [['rLlegada','llegada'],['rReserva','reservaParada'],['rPref','prefFav'],['rHasta','cargarHasta'],['rMinKw','minKw'],['rPasillo','pasillo']].forEach(([id,k]) =>
   $(id).onchange = () => { rutaCfg[k] = +$(id).value; guardaRuta(); });
-[['rModoFrio','modoFrio'],['rModoCalor','modoCalor'],['rModoAutovia','modoAutovia']].forEach(([id,k]) =>
+[['rPrio','prioridad'],['rModoFrio','modoFrio'],['rModoCalor','modoCalor'],['rModoAutovia','modoAutovia']].forEach(([id,k]) =>
   $(id).onchange = () => { rutaCfg[k] = $(id).value; guardaRuta(); });
 [['fAut','facAutovia'],['fFrio','facFrio'],['fCalor','facCalor']].forEach(([id,k]) =>
   $(id).onchange = () => { const v = parseFloat($(id).value); if (v >= 0 && v <= 100){ rutaCfg[k] = v; guardaRuta(); } else $(id).value = rutaCfg[k]; });
@@ -348,7 +351,9 @@ function planificar(totalKm, enRuta, coche, cfg){
   const costeParada = (e, socLlegada, socSalida) => {
     const kwh = Math.max(0, socSalida - socLlegada) / 100 * coche.kwh;
     const extraNoFav = (favs && favs.length && !esFav(e.c.o)) ? (cfg.prefFav || 0) : 0; // preferir favoritos
-    return kwh / potencia(e, socSalida) * 60 + 6 + e.desvio * 2 / 50 * 60 + extraNoFav; // carga + parar + desvío
+    // Modo barato: cada euro de la carga cuenta como 6 min (sin precio se supone 0,50 €/kWh)
+    const extraPrecio = cfg.prioridad === 'barato' ? kwh * (e.eur ?? 0.5) * 6 : 0;
+    return kwh / potencia(e, socSalida) * 60 + 6 + e.desvio * 2 / 50 * 60 + extraNoFav + extraPrecio; // carga + parar + desvío + precio
   };
   for (let i = 0; i < n; i++){
     if (!best[i]) continue;
@@ -466,12 +471,16 @@ $('rCalcular').onclick = async () => {
     const kmIda = ida.km, totalKm = tramos.reduce((a, t) => a + t.km, 0);
     const minutos = tramos.reduce((a, t) => a + t.min, 0);
     // Cargadores de cada tramo por separado (si la vuelta es por la misma carretera, cuentan en los dos sentidos)
-    const enRutaPara = kw => {
+    const salida = new Date();
+    const enRutaPara = (kw, soloPagables) => {
       let off = 0, lista = [];
       tramos.forEach(t => {
         cargadoresEnRuta(t.coords, t.cumKm, kw, rutaCfg.pasillo).forEach(e => lista.push({...e, kmRuta: e.kmRuta + off}));
         off += t.km;
       });
+      if (soloPagables) lista = lista.filter(e => puedePagar(e.c));
+      // Precio a la hora aproximada a la que se llegaría (conduciendo sin contar las cargas)
+      lista.forEach(e => { const pi = infoPrecio(e.c, new Date(salida.getTime() + (e.kmRuta / totalKm) * minutos * 60000)); e.eur = pi.eur; e.precioInfo = pi; });
       return lista.sort((x, y) => x.kmRuta - y.kmRuta);
     };
     const cfgPlan = vuelta ? {...rutaCfg, llegada: rutaCfg.pctVuelta[rutaCfg.vuelta]} : rutaCfg;
@@ -487,13 +496,19 @@ $('rCalcular').onclick = async () => {
     infoConsumo = cAj.texto;
     $('rConsInfo').textContent = '🔋 ' + cAj.texto;
     const coche = {...cocheActual(), consumo: cAj.consumo};
-    let enRuta = enRutaPara(rutaCfg.minKw);
+    // Intentos: solo donde puedes pagar (con tu potencia mínima, luego 50 kW); si no hay forma, también donde no puedes pagar
+    let enRuta = enRutaPara(rutaCfg.minKw, true);
     let plan = planificar(totalKm, enRuta, coche, cfgPlan);
     let aviso = '';
     if (!plan.ok && rutaCfg.minKw > 50){ // segundo intento con cargadores de 50 kW
-      enRuta = enRutaPara(50);
-      const p2 = planificar(totalKm, enRuta, coche, cfgPlan);
-      if (p2.ok){ plan = p2; aviso = `Con cargadores de ${rutaCfg.minKw} kW o más no llegabas: he incluido los de 50 kW.`; }
+      const e2 = enRutaPara(50, true), p2 = planificar(totalKm, e2, coche, cfgPlan);
+      if (p2.ok){ plan = p2; enRuta = e2; aviso = `Con cargadores de ${rutaCfg.minKw} kW o más no llegabas: he incluido los de 50 kW.`; }
+    }
+    if (!plan.ok){ // tercer intento: también cargadores donde no tienes forma de pago
+      for (const kw of rutaCfg.minKw > 50 ? [rutaCfg.minKw, 50] : [50]){
+        const e3 = enRutaPara(kw, false), p3 = planificar(totalKm, e3, coche, cfgPlan);
+        if (p3.ok){ plan = p3; enRuta = e3; aviso = 'No llegabas solo con cargadores donde puedes pagar: hay paradas donde NO tienes forma de pago (mira el aviso en cada parada).'; break; }
+      }
     }
     // Comprobar en REVE que las paradas funcionan; si alguna está entera fuera de servicio, se descarta y se recalcula
     const descartados = [];
@@ -577,11 +592,18 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
     html += `<div class="stop">🚕 Dejas al cliente con unos <b>${Math.round(socDestino)} %</b> · 🔁 Vuelves ${nombreVuelta} con <b>${Math.round(plan.llegada)} %</b>
       <span class="muted">(pediste ${ida.cfg.llegada} %)</span></div>`;
   }
+  if (plan.ok && plan.paradas.length){
+    const conPrecio = plan.paradas.filter(p => p.eur !== null && p.eur !== undefined);
+    const total = conPrecio.reduce((s, p) => s + p.kwhCarga * p.eur, 0);
+    const sin = plan.paradas.length - conPrecio.length;
+    html += `<div class="stop">💶 Coste estimado de las cargas: <b>${conPrecio.length ? '≈ ' + fmtEur(total) + ' €' : 'sin datos de precio'}</b>` +
+      (sin && conPrecio.length ? ` <span class="muted">(${sin} parada${sin > 1 ? 's' : ''} sin precio no cuenta${sin > 1 ? 'n' : ''})</span>` : '') + `</div>`;
+  }
   if (plan.ok && !plan.paradas.length){
     html += `<div class="stop">✅ <b>No necesitas parar.</b> Sales con ${rutaCfg.bateria} % y llegas con unos ${Math.round(plan.llegada)} %.</div>`;
   }
   plan.paradas.forEach((p,i) => {
-    const a = appFor(p.c.o);
+    const a = appPago(p.c), pi = p.precioInfo || infoPrecio(p.c);
     html += `<div class="stop">
       <div><span class="n">${i+1}</span><b>${esFav(p.c.o) ? '⭐ ' : ''}${esc(p.c.n || p.c.o)}</b></div>
       <div class="muted" style="margin:4px 0">${ida ? (p.kmRuta < ida.kmIda ? '➡️ Ida · ' : '🔁 Vuelta · ') : ''}${esc(p.c.o)} · km ${Math.round(p.kmRuta)}${p.desvio > 0.3 ? ` · ${p.desvio.toFixed(1)} km de desvío` : ''}</div>
@@ -592,6 +614,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
         <span class="tag">≈ ${Math.round(p.minutos)} min</span>
         <span data-estado-parada="${i}"></span>
       </div>
+      <div class="muted" style="margin:2px 0 6px;${pi.fuente === null && !pi.pago ? 'color:#fbbf24' : ''}">💶 ${esc(pi.txt)}${p.eur !== null && p.eur !== undefined ? ` · carga ≈ ${fmtEur(p.kwhCarga * p.eur)} €` : ''}</div>
       <div class="two">
         <a class="act main" data-app="${i}" href="${esc(appLink(a))}" style="padding:10px">Abrir ${esc(a ? a.nombre : 'app')}</a>
         <button class="act sec" data-ver="${i}" style="padding:10px">Ver ficha</button>
@@ -604,7 +627,7 @@ function pintaResultado(plan, totalKm, minConduccion, coche, origen, destino, av
   out.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => openCharger(plan.paradas[+b.dataset.ver].c));
   if (window.pintaEstadoParadas) window.pintaEstadoParadas(plan.paradas);
   out.querySelectorAll('[data-app]').forEach(b => {
-    const a = appFor(plan.paradas[+b.dataset.app].c.o);
+    const a = appPago(plan.paradas[+b.dataset.app].c);
     if (NATIVE && a && a.pkg) b.onclick = ev => { ev.preventDefault(); window.Android.abrirApp(a.pkg); };
   });
 }

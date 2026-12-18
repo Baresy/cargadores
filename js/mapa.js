@@ -36,7 +36,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt
 const CON = {iec62196T2COMBO:'CCS2', iec62196T2:'Tipo 2', chademo:'CHAdeMO', iec62196T1COMBO:'CCS1', teslaS:'Tesla', iec62196T3A:'Tipo 3A', iec62196T3C:'Tipo 3C', domesticF:'Schuko'};
 
 function openCharger(c){
-  const a = appFor(c.o);
+  const a = appPago(c), pr = infoPrecio(c);
   const cons = Object.entries(c.con||{}).map(([k,v]) => `<span class="tag">${esc(CON[k]||k)}${v?' · '+v+' kW':''}</span>`).join('');
   const dist = myPos ? ` · a ${km(myPos,[c.lat,c.lon]).toFixed(1)} km` : '';
   // Estado: el JSON aún no trae disponibilidad; preparado para cuando la tenga (c.st)
@@ -50,6 +50,7 @@ function openCharger(c){
       <span class="status" id="stLive"><span class="dot" style="background:${st[0]}"></span>${st[1]}</span>
     </div>
     <div class="row" id="stPuntos" style="margin-top:0"></div>
+    <div class="row" style="margin-top:0"><span class="tag" id="precioTag" style="${pr.fuente === null && !pr.pago ? 'color:#fbbf24' : ''}">💶 ${esc(pr.txt)}</span></div>
     ${cons ? `<div class="row">${cons}</div>` : ''}
     ${c.dir ? `<div class="muted">${esc(c.dir)}</div>` : ''}
     <div class="actions">

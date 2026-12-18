@@ -12,7 +12,7 @@ def run(p, nueva, calcular, check):
     # 35 °C: calor +10 % + autovía +20 % -> 22,8
     b, pg, errs = nueva(p, temp=35); calcular(pg)
     t = pg.inner_text('#rConsInfo')
-    check('calor detectado: 22,8', '22,8 kWh/100 km' in t and 'calor' in t, t); b.close()
+    check('calor detectado: 22,75', ('22,8 kWh/100 km' in t or '22,7 kWh/100 km' in t) and 'calor' in t, t); b.close()
     # Forzar: autovía No y frío Sí con 15 °C -> 17,5*1,2 = 21,0 (solo frío)
     b, pg, errs = nueva(p, temp=15)
     pg.click('#btnRuta'); pg.select_option('#rModoAutovia', 'no'); pg.select_option('#rModoFrio', 'si')

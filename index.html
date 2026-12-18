@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="lib/leaflet.css">
 <link rel="stylesheet" href="lib/MarkerCluster.css">
 <link rel="stylesheet" href="lib/MarkerCluster.Default.css">
-<link rel="stylesheet" href="css/app.css?v=9">
+<link rel="stylesheet" href="css/app.css?v=10">
 
 </head>
 <body>
@@ -47,6 +47,17 @@
     <a class="act main" href="https://github.com/Baresy/cargadores/releases/latest/download/cargadores.apk">Descargar APK</a>
   </div>
 
+  <h3>Mis formas de pago</h3>
+  <div class="muted">Si tienes cuenta propia en un operador, se usa tu precio. Si no, se paga con Electroverse (menos donde no funciona). El planificador solo propone paradas donde puedes pagar.</div>
+  <div id="cuentasList"></div>
+  <button class="small-btn" id="addCuenta">+ Añadir cuenta propia</button>
+  <label style="margin-top:12px">Horario de noche (precio de noche)</label>
+  <div class="two"><input id="nocheIni" type="time"><input id="nocheFin" type="time"></div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="evOn" type="checkbox" style="width:auto"> Pago con Electroverse</label>
+  <label>Operadores donde Electroverse NO sirve (separados por comas)</label>
+  <input id="evExcl">
+  <button class="small-btn" id="evReset">Lista de fábrica</button>
+
   <h3>Mis apps de recarga</h3>
   <div class="muted">Para el paquete, pega el enlace de la app en Google Play (el que lleva <b>id=</b>) o el nombre del paquete.</div>
   <div id="appsList"></div>
@@ -73,11 +84,12 @@
 
 <script src="lib/leaflet.js"></script>
 <script src="lib/leaflet.markercluster.js"></script>
-<script src="js/base.js?v=9"></script>
-<script src="js/mapa.js?v=9"></script>
-<script src="js/ajustes.js?v=9"></script>
-<script src="js/estado.js?v=9"></script>
-<script src="js/ruta.js?v=9"></script>
+<script src="js/base.js?v=10"></script>
+<script src="js/mapa.js?v=10"></script>
+<script src="js/ajustes.js?v=10"></script>
+<script src="js/pagos.js?v=10"></script>
+<script src="js/estado.js?v=10"></script>
+<script src="js/ruta.js?v=10"></script>
 
 </body>
 </html>
